@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "traceforge"
+version = "0.1.0"
+description = "AI agent debugging/observability: record -> replay -> fork -> shrink -> team"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+# real proxy recording (component 1, live mode)
+proxy = ["mitmproxy>=10"]
+# optional test runner; tests also run with stdlib `python -m unittest`
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+include = ["traceforge*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

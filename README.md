@@ -1,0 +1,67 @@
+# traceforge
+
+AI agent debugging/observability tool: **record → replay → fork → shrink → team**.
+
+Python + mitmproxy. No roadmap doc; code skeleton + tests.
+
+## Core idea
+
+Everything is built on a **versioned, append-only JSON Lines WAL** (`.wal`).
+See [`docs/WAL.md`](docs/WAL.md) — the schema spec is the first artifact.
+
+- **request-first**: the `request` line is appended *before* the call is sent (write-ahead)
+- **response-later**: the `response` line is appended afterwards, linked by `parent_seq`
+- each line is self-contained JSON, `v: 1`, `flush` + `fsync` per line
+
+## Layout
+
+```
+traceforge/
+  wal.py      # schema + append-only writer + reader + request/response pairing
+  replay.py   # offline replay matching (component 1, replay half)
+  proxy.py    # mitmproxy addon skeleton (component 1, record half, live mode)
+docs/WAL.md   # WAL schema spec (versioned)
+tests/        # unittest; runs with stdlib, no install needed
+```
+
+## Component 1 order
+
+1. WAL schema (`docs/WAL.md`, `traceforge/wal.py`) ← **start here**
+2. proxy **record** mode (`traceforge/proxy.py`)
+3. **replay** mode (`traceforge/replay.py`)
+4. time-travel forking
+5. loop / token-burn circuit breaker
+6. ddmin shrinker + CI export
+7. team dashboard
+
+## Run tests (no deps)
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+## Use the real proxy (live recording)
+
+```sh
+pip install -e '.[proxy]'
+TRACEFORGE_WAL=run.wal mitmdump -s traceforge/proxy.py
+# then point your agent at the proxy and trust the mitmproxy CA
+```
+
+## Use WAL programmatically
+
+```python
+from traceforge import WalWriter, load_calls, Replayer
+
+with WalWriter("run.wal", run_id="demo") as wal:
+    seq = wal.write_request(kind="llm", method="POST",
+                            url="https://api.anthropic.com/v1/messages",
+                            body=b'{"messages":[]}')
+    wal.write_response(parent_seq=seq, kind="llm", status=200,
+                       body=b'{"ok":true}', duration_ms=123.0)
+
+calls = load_calls("run.wal")          # request-first pairing
+replayer = Replayer(calls)             # offline replay matching
+hit = replayer.match("POST", "https://api.anthropic.com/v1/messages",
+                     body=b'{"messages":[]}')
+```
