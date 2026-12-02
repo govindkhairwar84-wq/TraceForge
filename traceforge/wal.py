@@ -12,6 +12,7 @@ import base64
 import hashlib
 import json
 import os
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -179,6 +180,7 @@ class WalRequestRecord:
     step: int | None = None
     v: int = WAL_VERSION
     phase: str = REQUEST_PHASE
+    event_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         r = self.request
@@ -190,6 +192,7 @@ class WalRequestRecord:
             "kind": self.kind,
             "phase": self.phase,
             "step": self.step,
+            **({"event_id": self.event_id} if self.event_id is not None else {}),
             "request": {
                 "method": r.method,
                 "url": r.url,
@@ -216,6 +219,7 @@ class WalResponseRecord:
     body_complete: bool | None = None      # streaming: full body captured (b"" seen / response hook)
     truncated: bool | None = None          # memory cap crossed; recorded body partial
     streamed: bool | None = None
+    event_id: str | None = None
     v: int = WAL_VERSION
     phase: str = RESPONSE_PHASE
 
@@ -242,6 +246,7 @@ class WalResponseRecord:
             "phase": self.phase,
             "step": self.step,
             "parent_seq": self.parent_seq,
+            **({"event_id": self.event_id} if self.event_id is not None else {}),
             "response": response,
             "duration_ms": self.duration_ms,
             "error": error,
@@ -292,7 +297,8 @@ def record_from_dict(d: Any, source: str = "<memory>") -> WalRecord:
             body_encoding=_body_encoding(req.get("body_encoding"), source),
             body_sha256=_opt_str(req.get("body_sha256"), "body_sha256", source),
         )
-        return WalRequestRecord(seq=seq, ts=ts, run_id=run_id, kind=kind, request=request, step=step)
+        return WalRequestRecord(seq=seq, ts=ts, run_id=run_id, kind=kind, request=request, step=step,
+                                event_id=_opt_str(d.get("event_id"), "event_id", source))
 
     if phase == RESPONSE_PHASE:
         parent_seq = _req_int(d, "parent_seq", source)
@@ -331,6 +337,7 @@ def record_from_dict(d: Any, source: str = "<memory>") -> WalRecord:
             body_complete=_opt_bool(d.get("body_complete"), "body_complete", source),
             truncated=_opt_bool(d.get("truncated"), "truncated", source),
             streamed=_opt_bool(d.get("streamed"), "streamed", source),
+            event_id=_opt_str(d.get("event_id"), "event_id", source),
         )
 
     raise WalSchemaError(f"{source}: unknown phase {phase!r}; expected one of {PHASES}")
@@ -361,15 +368,44 @@ def _recover_last_seq(path: str) -> int:
     return last
 
 
+def _recover_last_step(path: str, run_id: str | None) -> int:
+    """Highest `step` on a `request` line for `run_id`, or -1. Tolerates partial trailing line."""
+    last = -1
+    if not os.path.exists(path):
+        return last
+    with open(path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                d = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            if d.get("phase") != REQUEST_PHASE:
+                continue
+            if run_id is not None and d.get("run_id") != run_id:
+                continue
+            step = d.get("step")
+            if isinstance(step, int) and not isinstance(step, bool) and step > last:
+                last = step
+    return last
+
+
 class WalWriter:
     """Append-only WAL writer. request-first; flush + fsync per line; ``seq`` recovered on open."""
 
-    def __init__(self, path: str | os.PathLike[str], *, run_id: str | None = None):
+    def __init__(self, path: str | os.PathLike[str], *, run_id: str | None = None, assign_step: bool = False):
         self.path = os.fspath(path)
         self.run_id = run_id or new_run_id()
         parent = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(parent, exist_ok=True)
         self._seq = _recover_last_seq(self.path) + 1
+        self._assign_step = assign_step
+        self._step_lock = threading.Lock()
+        self._step = _recover_last_step(self.path, self.run_id) + 1 if assign_step else 0
         self._fh = open(self.path, "a", encoding="utf-8")
 
     # -- low level --
@@ -399,13 +435,19 @@ class WalWriter:
         if not isinstance(url, str) or url == "":
             raise WalSchemaError(f"write_request: url must be a non-empty string, got {url!r}")
         text, enc, digest = encode_body(body)
+        assigned_step = step
+        if self._assign_step:
+            with self._step_lock:
+                if assigned_step is None:
+                    assigned_step = self._step
+                    self._step += 1
         seq = self._seq
         self._seq += 1
         record = WalRequestRecord(
             seq=seq, ts=ts or _iso_now(), run_id=self.run_id, kind=kind,
             request=WalRequest(method=method, url=url, headers=_norm_headers(headers),
                                body=text, body_encoding=enc, body_sha256=digest),
-            step=step,
+            step=assigned_step,
         )
         return self._append(record.to_dict())
 

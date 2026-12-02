@@ -4,3 +4,4 @@ __pycache__/
 .venv/
 .pytest_cache/
 *.wal
+# WAL can contain prompts/responses; headers are redacted, bodies are NOT. Never commit.

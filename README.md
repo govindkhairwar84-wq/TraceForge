@@ -29,10 +29,15 @@ tests/        # unittest; runs with stdlib, no install needed
 1. WAL schema (`docs/WAL.md`, `traceforge/wal.py`) ← **start here**
 2. proxy **record** mode (`traceforge/proxy.py`)
 3. **replay** mode (`traceforge/replay.py`)
-4. time-travel forking
+4. time-travel forking (see `docs/C2-FORKING.md`; **NOT implemented**; C1 gate first)
 5. loop / token-burn circuit breaker
 6. ddmin shrinker + CI export
 7. team dashboard
+
+**Scope honesty:** C1 is **not** "done" until `smoke.sh` passes on real `mitmdump` (`SMOKE OK`).
+**No "zero duplicate side-effects"** by default: proxy sees HTTP only; local shell/file tools are
+invisible; replay duplicates side effects unless workspace is restored + tools idempotent + agent
+resumes (or tool events are captured). `http-only` replay is the safe default.
 
 ## Run tests (no deps)
 

@@ -255,3 +255,91 @@ class HelperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------- #
+# C2.1: optional event_id retained + per-run_id atomic monotonic step (assign_step)
+# --------------------------------------------------------------------------- #
+
+class C21EventIdStepTests(TmpCase):
+    def _req(self, seq=0, run_id="r", **over):
+        base = {"v": 1, "seq": seq, "ts": "t", "run_id": run_id, "kind": "http", "phase": "request",
+                "step": None, "request": {"method": "GET", "url": "https://x", "headers": {}, "body": None,
+                                          "body_encoding": "utf-8", "body_sha256": None}}
+        base.update(over)
+        return base
+
+    def test_old_wal_without_event_id_or_step_still_loads(self) -> None:
+        line = self._req(seq=0)
+        line.pop("step")  # no step at all
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(line) + "\n")
+        recs = list(read_records(self.path))
+        self.assertEqual(len(recs), 1)
+        self.assertIsNone(recs[0].step)
+        self.assertIsNone(recs[0].event_id)   # event_id optional; absent -> None
+
+    def test_event_id_round_trip_request_and_response(self) -> None:
+        req = self._req(seq=0, event_id="evt-123")
+        resp = {"v": 1, "seq": 1, "ts": "t", "run_id": "r", "kind": "http", "phase": "response",
+                "step": None, "event_id": "evt-123", "parent_seq": 0, "response": None,
+                "duration_ms": None, "error": None}
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(req) + "\n" + json.dumps(resp) + "\n")
+        req_rec, resp_rec = list(read_records(self.path))
+        self.assertEqual(req_rec.event_id, "evt-123")
+        self.assertEqual(resp_rec.event_id, "evt-123")
+        # to_dict round-trip retains event_id
+        self.assertEqual(record_from_dict(req_rec.to_dict()).event_id, "evt-123")
+        self.assertEqual(record_from_dict(resp_rec.to_dict()).event_id, "evt-123")
+        # request/response correlation intact
+        calls = load_calls(self.path)
+        self.assertEqual(len(calls), 1)
+        assert calls[0].response is not None
+        self.assertEqual(calls[0].response.parent_seq, calls[0].request.seq)
+
+    def test_assign_step_monotonic_within_run(self) -> None:
+        with WalWriter(self.path, run_id="run", assign_step=True) as w:
+            for _ in range(10):
+                w.write_request(kind="http", method="GET", url="https://x")
+        steps = [r.step for r in read_records(self.path)]
+        self.assertEqual(steps, list(range(10)))  # 0,1,2,... monotonic; no duplicate
+
+    def test_assign_step_default_off_c1_compatible(self) -> None:
+        with WalWriter(self.path, run_id="run") as w:
+            w.write_request(kind="http", method="GET", url="https://x")
+            w.write_request(kind="http", method="GET", url="https://y", step=3)  # explicit passthrough
+        recs = list(read_records(self.path))
+        self.assertIsNone(recs[0].step)   # not auto-assigned
+        self.assertEqual(recs[1].step, 3)
+
+    def test_assign_step_concurrent_requests_no_duplicate(self) -> None:
+        import threading
+        w = WalWriter(self.path, run_id="conc", assign_step=True)
+        N = 16
+        def worker():
+            for _ in range(5):
+                w.write_request(kind="http", method="GET", url="https://x")
+        threads = [threading.Thread(target=worker) for _ in range(N)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        w.close()
+        steps = sorted(r.step for r in read_records(self.path))
+        total = N * 5
+        self.assertEqual(len(steps), total)
+        self.assertEqual(len(set(steps)), total)                 # no duplicate step
+        self.assertEqual(steps, list(range(total)))              # contiguous 0..total-1
+
+    def test_request_response_correlation_with_assign_step(self) -> None:
+        with WalWriter(self.path, run_id="run", assign_step=True) as w:
+            s0 = w.write_request(kind="http", method="GET", url="https://x")
+            w.write_response(parent_seq=s0, kind="http", status=200)
+            s1 = w.write_request(kind="http", method="GET", url="https://y")
+            w.write_response(parent_seq=s1, kind="http", status=200)
+        calls = load_calls(self.path)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].request.step, 0)
+        self.assertEqual(calls[1].request.step, 1)
+        for c in calls:
+            assert c.response is not None
+            self.assertEqual(c.response.parent_seq, c.request.seq)  # correlation intact

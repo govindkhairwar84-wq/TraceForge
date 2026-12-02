@@ -1,0 +1,55 @@
+"""C3 CircuitBreaker. Synthetic; no network; no C1/C2 modify."""
+from __future__ import annotations
+
+import unittest
+
+from traceforge.breaker import CircuitBreaker, CircuitBreakerHook, CircuitOpen, TokenBurn
+from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+
+
+def failing(seq=0, url="https://x", method="GET", sha=None, body="x", status=500):
+    req = WalRequestRecord(seq=seq * 2, ts="t", run_id="r", kind="http", step=None,
+                           request=WalRequest(method=method, url=url, headers={}, body=body, body_encoding="utf-8", body_sha256=sha))
+    rec = WalResponseRecord(seq=seq * 2 + 1, ts="t", run_id="r", kind="http", parent_seq=seq * 2,
+                            response=WalResponse(status=status, headers={}, body="e", body_encoding="utf-8", body_sha256=None),
+                            duration_ms=1.0, error=None, step=None)
+    return WalCall(request=req, response=rec)
+
+
+class BreakerTests(unittest.TestCase):
+    def test_loop_trips(self):
+        b = CircuitBreaker(repeat=3)
+        with self.assertRaises(CircuitOpen):
+            b.check([failing(0), failing(1), failing(2)])
+        self.assertTrue(b.frozen)
+
+    def test_safe_no_trip(self):
+        b = CircuitBreaker(repeat=3)
+        self.assertIsNone(b.check([failing(0), failing(1, status=200)]))
+        self.assertFalse(b.frozen)
+
+    def test_token_burn(self):
+        b = CircuitBreaker(token_budget=1)
+        with self.assertRaises(TokenBurn):
+            b.check([failing(0, body="x" * 100, status=200)])
+        self.assertTrue(b.frozen)
+
+    def test_reset(self):
+        b = CircuitBreaker(repeat=2)
+        with self.assertRaises(CircuitOpen):
+            b.check([failing(0), failing(1)])
+        b.reset(); self.assertFalse(b.frozen)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+class HookTests(unittest.TestCase):
+    def test_hook_feed_trip_and_callback(self):
+        seen=[]; h=CircuitBreakerHook(CircuitBreaker(repeat=2), on_trip=lambda e: seen.append(e))
+        with self.assertRaises(CircuitOpen): h.feed([failing(0), failing(1)])
+        self.assertTrue(h.frozen); self.assertEqual(len(seen),1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,6 +12,8 @@ No proxy here; no network; pure in-memory replay.
 from __future__ import annotations
 
 import base64
+import json
+import re
 from dataclasses import dataclass
 from typing import Any, Iterable
 
@@ -26,6 +28,7 @@ from .wal import (
     load_calls,
     match_key,
     pair_calls,
+    sha256_hex,
 )
 
 REASON_NO_RECORDED_MATCH = "no_recorded_match"
@@ -288,3 +291,115 @@ class Replayer:
 def replay(path: str) -> Replayer:
     """Convenience: build a `Replayer` from a `.wal` file."""
     return Replayer.from_wal(path)
+
+
+# --------------------------------------------------------------------------- #
+# C2 design support: conservative match normalization (additive; match_key unchanged)
+# --------------------------------------------------------------------------- #
+
+_UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_ISO8601_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
+)
+_TMPPATH_RE = re.compile(r"(/tmp/|/var/folders/|tmp[_-])[^\s\"']+")
+
+# fields we never auto-ignore; only explicit ignore_fields removes anything
+NEVER_IGNORE: frozenset[str] = frozenset({
+    "model", "messages", "system", "tools", "role", "content", "temperature",
+    "stream", "tool_choice", "max_tokens", "top_p", "n", "stop", "presence_penalty",
+    "frequency_penalty", "functions", "function_call", "response_format",
+})
+
+
+def _norm_key_name(name: str) -> str:
+    return name.lower().lstrip("$").replace("[", ".").replace("]", "")
+
+
+def _drop_fields(value: Any, ignore_fields: tuple[str, ...], _path: str = "") -> Any:
+    if not ignore_fields:
+        return value
+    ig = {_norm_key_name(f) for f in ignore_fields}
+    ig_leaf = {p.split(".")[-1] for p in ig}
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            key = _norm_key_name(str(k))
+            full = f"{_path}.{key}" if _path else key
+            leaf = key
+            if full in ig or key in ig or leaf in ig_leaf or full in ig_leaf:
+                if leaf in NEVER_IGNORE or key in NEVER_IGNORE:
+                    out[k] = _drop_fields(v, ignore_fields, full)  # never auto-ignore semantic fields
+                else:
+                    continue  # explicitly ignored
+            else:
+                out[k] = _drop_fields(v, ignore_fields, full)
+        return out
+    if isinstance(value, list):
+        return [_drop_fields(x, ignore_fields, _path) for x in value]
+    return value
+
+
+def _apply_normalizer_str(s: str, kind: str) -> str:
+    if kind == "uuid->X":
+        return _UUID_RE.sub("X", s)
+    if kind == "iso8601->X":
+        return _ISO8601_RE.sub("X", s)
+    if kind == "tmppath->X":
+        return _TMPPATH_RE.sub("X", s)
+    return s
+
+
+def _walk_strings(value: Any, kind: str) -> Any:
+    if isinstance(value, str):
+        return _apply_normalizer_str(value, kind)
+    if isinstance(value, dict):
+        return {k: _walk_strings(v, kind) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_walk_strings(x, kind) for x in value]
+    return value
+
+
+def normalize_for_match(
+    body: Any,
+    *,
+    ignore_fields: Iterable[str] = (),
+    normalizers: Iterable[dict[str, Any]] = (),
+) -> str | None:
+    """Canonical body for matching. **Conservative**: nothing removed unless explicitly in `ignore_fields`;
+    semantic fields are never auto-ignored; safe normalizers are opt-in. Non-JSON returned as-is."""
+    if body is None:
+        return None
+    if isinstance(body, (bytes, bytearray)):
+        raw = bytes(body)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return raw.decode("latin-1")  # binary: returned as-is, no JSON normalization
+    elif isinstance(body, str):
+        text = body
+    else:
+        text = json.dumps(body)  # dict/list/etc -> JSON (not Python repr)
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, ValueError):
+        return text  # non-JSON: no normalization
+    data = _drop_fields(data, tuple(ignore_fields))
+    for norm in normalizers:
+        kind = norm.get("kind")
+        if kind in ("uuid->X", "iso8601->X", "tmppath->X"):
+            data = _walk_strings(data, kind)
+    return json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+
+def match_key_normalized(
+    method: str,
+    url: str,
+    body: Any,
+    *,
+    ignore_fields: Iterable[str] = (),   # DEFAULT khaali; nothing normalized unless listed
+    normalizers: Iterable[dict[str, Any]] = (),
+) -> str:
+    """C2 match key with conservative normalization. `match_key` (C1) is unchanged."""
+    canon = normalize_for_match(body, ignore_fields=ignore_fields, normalizers=normalizers)
+    digest = sha256_hex(canon.encode("utf-8")) if canon is not None else None
+    return match_key(method, url, digest)
