@@ -1,0 +1,166 @@
+"""C2.5 minimal Live Fork Integration (offline; no C1/C3/C4/C5 change; no external services).
+
+Replay original calls through explicit Step N boundary; forward Step N+1 onward LIVE to an
+injected local `upstream`; restore selected workspace snapshot BEFORE live execution; write a
+CHILD WAL with correct `forked_from`. Original WAL byte-for-byte unchanged. No live-N+1 fake
+success; no zero-duplicate-side-effects claim. `http-only` default.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable
+
+from .fork import (
+    BOUNDARY_COMPLETE_ORDINAL,
+    ForkedReplayer,
+    _raw_body,
+)
+from .forked_from import add_forked_from_in_band, write_forked_from
+from .wal import WalCall, WalWriter, _norm_headers
+from .workspace import WorkspaceSnapshot, restore_snapshot
+
+# upstream: (method, url, headers, body) -> LiveResponse
+Upstream = Callable[[str, str, dict[str, str], bytes], "LiveResponse"]
+
+
+@dataclass
+class LiveResponse:
+    status: int
+    headers: dict[str, str]
+    body: bytes
+
+
+@dataclass
+class LiveForkResult:
+    child_wal: str
+    sidecar: str | None
+    forked_from: dict[str, Any]
+    original_sha256: str
+    replayed_prefix_len: int
+    live_calls: int
+    workspace_restored: str | None
+    original_unchanged: bool
+
+
+def _req_view(call: WalCall) -> tuple[str, str, dict[str, str], bytes]:
+    r = call.request.request
+    return (r.method, r.url, dict(r.headers), _raw_body(r.body, r.body_encoding) or b"")
+
+
+def live_fork(
+    source_wal: str,
+    *,
+    at: int,
+    upstream: Upstream,
+    child_wal: str,
+    edit: dict[str, Any] | None = None,
+    ignore_fields: Iterable[str] = (),
+    normalizers: Iterable[dict[str, Any]] = (),
+    boundary: str = BOUNDARY_COMPLETE_ORDINAL,
+    workspace_snapshot: WorkspaceSnapshot | str | None = None,
+    workspace_target: str | None = None,
+    restore_workspace: bool = True,
+    kind: str = "http",
+) -> LiveForkResult:
+    """Minimal C2.5. See module docstring. Original WAL read once; child written atomically."""
+    source_wal = os.path.abspath(source_wal)
+    child_wal = os.path.abspath(child_wal)
+    if child_wal == source_wal:
+        raise ValueError("child_wal must differ from source_wal; original WAL is immutable")
+
+    # read source bytes ONCE; verify identity; original never touched
+    with open(source_wal, "rb") as fh:
+        raw = fh.read()
+    original_sha256 = hashlib.sha256(raw).hexdigest()
+    original_bytes = raw
+
+    fr = ForkedReplayer(source_wal, at=at, edit=edit, ignore_fields=ignore_fields,
+                        normalizers=normalizers, boundary=boundary, wal_sha256=original_sha256)
+    forked_from = fr.forked_from.to_dict()
+
+    # restore selected workspace snapshot BEFORE any live execution
+    workspace_restored: str | None = None
+    if restore_workspace and workspace_snapshot is not None and workspace_target is not None:
+        workspace_restored = restore_snapshot(workspace_snapshot, workspace_target)
+
+    # REPLAY original calls through explicit Step N boundary: recorded prefix 1..N-1 (ordered)
+    # is replayed via ForkedReplayer.replay_prefix; Step N itself is `step_n_request` (editable).
+    _replay_recorded_prefix(fr)
+
+    # live N+1 onward = original recorded calls strictly after N (not served from recorded responses)
+    live_after = _calls_after_boundary(source_wal, fr, raw, at, boundary)
+
+    child_dir = os.path.dirname(child_wal) or "."
+    os.makedirs(child_dir, exist_ok=True)
+    tmp_child = tempfile.mktemp(prefix=".live-fork-", suffix=".wal", dir=child_dir)
+
+    live_calls = 0
+    try:
+        with WalWriter(tmp_child, run_id="live-fork") as w:
+            # step N (edited request, kept separate; recorded prefix already validated by ForkedReplayer)
+            nreq = fr.step_n_request()
+            sN = w.write_request(kind=kind, method=nreq.get("method", "GET"), url=nreq.get("url", ""),
+                                 headers=nreq.get("headers"), body=nreq.get("body"), step=at)
+            # step N itself is replayed, not live-forwarded; mark with no fabricated response line here
+            w.write_response(parent_seq=sN, kind=kind, status=None, response=None,
+                             error={"type": "fork_boundary", "message": "step N replayed; live begins at N+1"})
+
+            # live N+1 onward -> injected local upstream
+            for call in live_after:
+                method, url, headers, body = _req_view(call)
+                resp = upstream(method, url, headers, body)
+                s = w.write_request(kind=kind, method=method, url=url, headers=headers, body=body)
+                w.write_response(parent_seq=s, kind=kind, status=resp.status,
+                                 headers=_norm_headers(resp.headers), body=resp.body)
+                live_calls += 1
+
+        # in-band forked_from on first request + atomic sidecar
+        add_forked_from_in_band(tmp_child, forked_from, original_wal=source_wal)
+        sidecar = write_forked_from(forked_from, child_dir)
+        os.replace(tmp_child, child_wal)   # atomic child; original untouched
+    except Exception:
+        try:
+            if os.path.lexists(tmp_child):
+                os.unlink(tmp_child)
+        except OSError:
+            pass
+        # original WAL must remain byte-for-byte unchanged
+        raise
+
+    # verify original unchanged
+    with open(source_wal, "rb") as fh:
+        original_unchanged = (fh.read() == original_bytes)
+
+    return LiveForkResult(
+        child_wal=child_wal,
+        sidecar=sidecar,
+        forked_from=forked_from,
+        original_sha256=original_sha256,
+        replayed_prefix_len=fr.prefix_len,
+        live_calls=live_calls,
+        workspace_restored=workspace_restored,
+        original_unchanged=original_unchanged,
+    )
+
+
+def _replay_recorded_prefix(fr: ForkedReplayer) -> None:
+    """Replay recorded ordered prefix 1..N-1 through `replay_prefix` (matches recorded originals)."""
+    for call in sorted(getattr(fr, "_prefix", []), key=lambda c: c.request.seq):
+        method, url, _headers, body = _req_view(call)
+        req = call.request
+        fr.replay_prefix(method, url, body=body,
+                         event_id=req.event_id, step=req.step)
+
+
+def _calls_after_boundary(source_wal: str, fr: ForkedReplayer, raw: bytes,
+                          at: int, boundary: str) -> list[WalCall]:
+    """Original recorded calls strictly AFTER Step N boundary (live N+1 onward); read-only."""
+    from .fork import _incomplete, _load_calls_from_bytes, _locate_boundary
+    calls = sorted(_load_calls_from_bytes(raw, source=source_wal), key=lambda c: c.request.seq)
+    n_idx = _locate_boundary(calls, at, boundary)
+    return [c for c in calls[n_idx + 1:] if not _incomplete(c)]
