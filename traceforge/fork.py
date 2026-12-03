@@ -14,7 +14,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from .replay import RecordedError, match_key_normalized  # reuse
+from .replay import RecordedError, _canon_body_sha, normalize_for_match  # reuse
+from .wal import match_key, sha256_hex
 from .wal import WalCall, WalSchemaError, pair_calls, record_from_dict
 
 
@@ -59,10 +60,16 @@ def _load_calls_from_bytes(raw: bytes, source: str = "<wal>") -> list[WalCall]:
     return pair_calls(records)
 
 
+def _key_normalized(method: str, url: str, body: Any, ignore_fields: Iterable[str], normalizers: Iterable[dict[str, Any]]) -> str:
+    canon = normalize_for_match(body, ignore_fields=tuple(ignore_fields), normalizers=tuple(normalizers))
+    digest = sha256_hex(canon.encode("utf-8")) if canon is not None else None
+    return match_key(method, url, _canon_body_sha(digest))
+
+
 def _req_key(call: WalCall, ignore_fields: Iterable[str], normalizers: Iterable[dict[str, Any]]) -> str:
     r = call.request.request
     body = _raw_body(r.body, r.body_encoding)
-    return match_key_normalized(r.method, r.url, body, ignore_fields=tuple(ignore_fields), normalizers=tuple(normalizers))
+    return _key_normalized(r.method, r.url, body, ignore_fields=tuple(ignore_fields), normalizers=tuple(normalizers))
 
 
 def _raw_body(body: str | None, body_encoding: str | None) -> bytes | None:
@@ -184,7 +191,7 @@ class ForkedReplayer:
         """Replay next recorded call in order. `(key,occurrence)`; step/event_id cross-check; Divergence."""
         if self._cursor >= len(self._ordered):
             raise Divergence(f"prefix exhausted at {self._cursor}; recorded prefix len {len(self._ordered)}")
-        key_in = match_key_normalized(method, url, body, ignore_fields=self.ignore_fields, normalizers=self.normalizers)
+        key_in = _key_normalized(method, url, body, ignore_fields=self.ignore_fields, normalizers=self.normalizers)
         expected_key, expected_occ = self._ordered[self._cursor]
         # compute current occurrence for incoming key within replayed prefix
         cur_occ = sum(1 for k, _ in self._ordered[: self._cursor] if k == key_in)

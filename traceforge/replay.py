@@ -107,15 +107,24 @@ def _is_incomplete_response(rec: WalResponseRecord) -> bool:
     return False
 
 
+# canonical sha for "no body / empty body": None, "" and sha256(b"") are all equivalent.
+EMPTY_SHA = sha256_hex(b"")
+
+
+def _canon_body_sha(s: str | None) -> str:
+    """Canonicalize body sha256: None, "" and sha256-of-empty -> "" (match_key unchanged)."""
+    return "" if s in (None, "", EMPTY_SHA) else s
+
+
 def _recorded_key(call: WalCall) -> str:
     r = call.request.request
-    return match_key(r.method, r.url, r.body_sha256)
+    return match_key(r.method, r.url, _canon_body_sha(r.body_sha256))
 
 
 def _incoming_key(method: str, url: str, body: Any, body_sha256: str | None) -> str:
     if body_sha256 is None:
         _, _, body_sha256 = encode_body(body)
-    return match_key(method, url, body_sha256)
+    return match_key(method, url, _canon_body_sha(body_sha256))
 
 
 class Replayer:
