@@ -57,13 +57,28 @@ def _response_tokens(body: str) -> int:
     return len(body) // 4
 
 
-def _usage_from_json(data: Any) -> int | None:
-    """OpenAI `usage.total_tokens` or Anthropic `usage.input_tokens + usage.output_tokens`. None if absent."""
+def _usage_objects(data: Any) -> list[dict]:
+    """Collect `usage` dicts: top-level `usage` + nested `message.usage`. No exception."""
+    out: list[dict] = []
     if not isinstance(data, dict):
-        return None
+        return out
     u = data.get("usage")
-    if not isinstance(u, dict):
+    if isinstance(u, dict):
+        out.append(u)
+    msg = data.get("message")
+    if isinstance(msg, dict):
+        mu = msg.get("usage")
+        if isinstance(mu, dict):
+            out.append(mu)
+    return out
+
+
+def _usage_from_json(data: Any) -> int | None:
+    """OpenAI `usage.total_tokens` or Anthropic `input_tokens + output_tokens` (incl. nested `message.usage`)."""
+    usages = _usage_objects(data)
+    if not usages:
         return None
+    u = usages[0]
     if isinstance(u.get("total_tokens"), int):
         return u["total_tokens"]
     inp = u.get("input_tokens"); out = u.get("output_tokens")
@@ -73,8 +88,12 @@ def _usage_from_json(data: Any) -> int | None:
 
 
 def _sse_usage_tokens(body: str) -> int | None:
-    """Scan SSE `data:` lines; return usage tokens from the last JSON chunk that has it; skip `data: [DONE]`."""
-    last = None
+    """SSE merge across ALL `data: {...}` events (skip `data: [DONE]`, skip bad lines; no exception).
+
+    Per field take MAX across events: `total_tokens`, `input_tokens`, `output_tokens`; usage can be
+    top-level or nested `message.usage`. Total = `total_tokens` if seen, else `input_tokens + output_tokens`.
+    """
+    max_total = None; max_in = None; max_out = None
     for line in body.splitlines():
         line = line.strip()
         if not line.startswith("data:"):
@@ -86,11 +105,19 @@ def _sse_usage_tokens(body: str) -> int | None:
             import json
             data = json.loads(payload)
         except Exception:
-            continue
-        u = _usage_from_json(data)
-        if u is not None:
-            last = u
-    return last
+            continue                          # kharab data line; rest still counts
+        for u in _usage_objects(data):
+            if isinstance(u.get("total_tokens"), int):
+                max_total = u["total_tokens"] if max_total is None else max(max_total, u["total_tokens"])
+            if isinstance(u.get("input_tokens"), int):
+                max_in = u["input_tokens"] if max_in is None else max(max_in, u["input_tokens"])
+            if isinstance(u.get("output_tokens"), int):
+                max_out = u["output_tokens"] if max_out is None else max(max_out, u["output_tokens"])
+    if max_total is not None:
+        return max_total
+    if max_in is not None or max_out is not None:
+        return (max_in or 0) + (max_out or 0)
+    return None
 
 
 class CircuitBreaker:
