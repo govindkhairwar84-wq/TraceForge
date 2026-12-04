@@ -145,8 +145,8 @@ def _request_record(flow: Any, seq: int) -> WalRequestRecord:
 
 
 class _ClientState:
-    def __init__(self) -> None:
-        self.breaker = CircuitBreaker()
+    def __init__(self, ignore_fields=()) -> None:
+        self.breaker = CircuitBreaker(ignore_fields=ignore_fields)
         self.calls: list[WalCall] = []
         self.seq = 0
 
@@ -154,12 +154,13 @@ class _ClientState:
 class BreakerAddon:
     """mitmproxy addon. Order: put this addon first; it does not share state with TraceForgeRecorder."""
 
-    def __init__(self) -> None:
+    def __init__(self, ignore_fields=()) -> None:
+        self.ignore_fields = tuple(ignore_fields)
         self._state: dict[str, _ClientState] = {}
 
     def _st(self, key: str) -> _ClientState:
         if key not in self._state:
-            self._state[key] = _ClientState()
+            self._state[key] = _ClientState(ignore_fields=self.ignore_fields)
         return self._state[key]
 
     def request(self, flow: Any) -> None:

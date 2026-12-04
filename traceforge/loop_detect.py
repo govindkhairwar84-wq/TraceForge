@@ -18,12 +18,24 @@ from typing import Iterable
 
 from .wal import WalCall
 
+from .replay import NEVER_IGNORE, match_key_normalized
+from .fork import _raw_body
+
 Identity = tuple[str, str, str]
 
 
-def _identity(call: WalCall) -> Identity:
+def _identity(call: WalCall, ignore_fields: tuple[str, ...] = ()) -> Identity:
     req = call.request.request
-    return (req.method, req.url, req.body_sha256 or "")
+    if not ignore_fields:
+        return (req.method, req.url, req.body_sha256 or "")          # unchanged default
+    # NEVER_IGNORE semantic fields cannot be ignored
+    bad = set(ignore_fields) & NEVER_IGNORE
+    if bad:
+        raise ValueError(f"cannot ignore NEVER_IGNORE field(s): {sorted(bad)}")
+    raw = _raw_body(req.body, req.body_encoding)
+    key = match_key_normalized(req.method, req.url, raw, ignore_fields=tuple(ignore_fields))
+    digest = key.rsplit(" ", 1)[-1]                                  # reuse match_key_normalized digest
+    return (req.method, req.url, digest)
 
 
 def _is_failing(call: WalCall) -> bool:
@@ -41,15 +53,24 @@ def _is_failing(call: WalCall) -> bool:
     return False
 
 
-def detect_loop(calls: Iterable[WalCall], repeat: int = 3) -> int | None:
-    """Return index of `repeat`-th consecutive identical failing call, else None. `repeat` < 1 -> ValueError."""
+def detect_loop(calls: Iterable[WalCall], repeat: int = 3, ignore_fields: Iterable[str] = ()) -> int | None:
+    """Return index of `repeat`-th consecutive identical failing call, else None. `repeat` < 1 -> ValueError.
+
+    `ignore_fields` (default khaali; unchanged default). When non-empty, identity uses
+    `replay.match_key_normalized` digest (not raw `body_sha256`); NEVER_IGNORE -> ValueError.
+    """
     if repeat < 1:
         raise ValueError(f"repeat must be >= 1, got {repeat}")
+    ignore_fields = tuple(ignore_fields)
+    if ignore_fields:
+        bad = set(ignore_fields) & NEVER_IGNORE
+        if bad:
+            raise ValueError(f"cannot ignore NEVER_IGNORE field(s): {sorted(bad)}")
     last: Identity | None = None
     count = 0
     for i, call in enumerate(calls):
         if _is_failing(call):
-            key = _identity(call)
+            key = _identity(call, ignore_fields)
             if key == last:
                 count += 1
             else:

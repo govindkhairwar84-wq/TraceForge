@@ -34,11 +34,12 @@ def _tokens(call: WalCall) -> int:
 class CircuitBreaker:
     """Offline circuit breaker over recorded WAL calls. `check(calls)`."""
 
-    def __init__(self, repeat: int = 3, token_budget: int | None = None):
+    def __init__(self, repeat: int = 3, token_budget: int | None = None, ignore_fields=()):
         if repeat < 1:
             raise ValueError("repeat must be >=1")
         self.repeat = repeat
         self.token_budget = token_budget
+        self.ignore_fields = tuple(ignore_fields)
         self.frozen = False
 
     def check(self, calls: Iterable[WalCall]) -> int | None:
@@ -50,7 +51,7 @@ class CircuitBreaker:
             if spent > self.token_budget:
                 self.frozen = True
                 raise TokenBurn(f"token budget {self.token_budget} exceeded: {spent}")
-        idx = detect_loop(calls, repeat=self.repeat)
+        idx = detect_loop(calls, repeat=self.repeat, ignore_fields=self.ignore_fields)
         if idx is not None:
             self.frozen = True
             raise CircuitOpen(f"loop detected at index {idx}; repeat={self.repeat}")
