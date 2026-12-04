@@ -22,13 +22,75 @@ class TokenBurn(Exception):
 
 
 def _tokens(call: WalCall) -> int:
-    """Approx token count from recorded body lengths (chars/4). Not authoritative."""
+    """Token count: request chars/4 estimate + response tokens.
+
+    Response: prefer real `usage` from JSON / SSE; fallback to len//4 estimate; never raises.
+    Request body remains conservative `len//4` estimate. Not authoritative.
+    """
     req = call.request.request
     n = len(req.body or "") // 4
     rec = call.response
     if rec is not None and rec.response is not None and rec.response.body:
-        n += len(rec.response.body) // 4
+        n += _response_tokens(rec.response.body)
     return n
+
+
+def _response_tokens(body: str) -> int:
+    """Response tokens from real usage if present (OpenAI total_tokens / Anthropic in+out / SSE last usage),
+    else len//4 estimate. No exception."""
+    try:
+        # SSE stream: scan `data: {...}` lines (skip `data: [DONE]`); take last JSON that has `usage`.
+        if body.lstrip().startswith("data:") or "\ndata:" in body or body.lstrip().startswith("event:"):
+            sse_usage = _sse_usage_tokens(body)
+            if sse_usage is not None:
+                return sse_usage
+            # no usage found in SSE -> estimate
+        text = body.strip()
+        if text.startswith("{"):
+            import json
+            data = json.loads(text)
+            u = _usage_from_json(data)
+            if u is not None:
+                return u
+    except Exception:
+        pass
+    return len(body) // 4
+
+
+def _usage_from_json(data: Any) -> int | None:
+    """OpenAI `usage.total_tokens` or Anthropic `usage.input_tokens + usage.output_tokens`. None if absent."""
+    if not isinstance(data, dict):
+        return None
+    u = data.get("usage")
+    if not isinstance(u, dict):
+        return None
+    if isinstance(u.get("total_tokens"), int):
+        return u["total_tokens"]
+    inp = u.get("input_tokens"); out = u.get("output_tokens")
+    if isinstance(inp, int) or isinstance(out, int):
+        return (inp if isinstance(inp, int) else 0) + (out if isinstance(out, int) else 0)
+    return None
+
+
+def _sse_usage_tokens(body: str) -> int | None:
+    """Scan SSE `data:` lines; return usage tokens from the last JSON chunk that has it; skip `data: [DONE]`."""
+    last = None
+    for line in body.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[len("data:"):].strip()
+        if payload == "[DONE]" or not payload:
+            continue
+        try:
+            import json
+            data = json.loads(payload)
+        except Exception:
+            continue
+        u = _usage_from_json(data)
+        if u is not None:
+            last = u
+    return last
 
 
 class CircuitBreaker:
