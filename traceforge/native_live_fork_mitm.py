@@ -1,0 +1,279 @@
+"""C2.6 TF-06 NativeLiveForkAddon (minimal; separate; no change to live_fork/LiveForkAddon/C1/C3).
+
+Native mitmproxy forwarding ONLY. No injected upstream callable.
+- trigger once: replay recorded prefix 1..N-1 + restore workspace + explicit Step N; write child WAL scaffold + forked_from;
+  rewrite `flow.request` to first recorded N+1 (or leave incoming) and let MITMPROXY natively forward.
+- `response`: record ACTUAL forwarded response into child WAL. `error`: recorded error (honest; not faked).
+- sequential incoming live requests forwarded natively + recorded. Original WAL byte-for-byte unchanged.
+- child WAL written atomically (temp + os.replace); on failure partial temp removed; original never touched.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import tempfile
+from typing import Any, Iterable
+
+from .fork import (
+    BOUNDARY_COMPLETE_ORDINAL,
+    ConnectionReset,
+    ForkedReplayer,
+    _incomplete,
+    _load_calls_from_bytes,
+    _locate_boundary,
+    _raw_body,
+)
+from .forked_from import add_forked_from_in_band
+from .proxy import _EventWalWriter, _event_id
+from .wal import WalCall, WalWriter, _norm_headers
+from .workspace import WorkspaceSnapshot, restore_snapshot
+
+SYNTHETIC_MARK = "X-TraceForge-Circuit"
+
+
+def _req_view(call: WalCall) -> tuple[str, str, dict[str, str], bytes]:
+    r = call.request.request
+    return (r.method, r.url, dict(r.headers), _raw_body(r.body, r.body_encoding) or b"")
+
+
+def _apply_request(flow: Any, method: str, url: str, headers: dict[str, str], body: bytes) -> None:
+    req = flow.request
+    req.method = method
+    req.url = url                       # mitmproxy updates scheme/host/port/path
+    req.headers.clear()
+    for k, v in headers.items():
+        if k.lower() in ("host", "content-length"):
+            continue                    # let mitmproxy recompute
+        req.headers[k] = v
+    req.content = body
+
+
+class NativeLiveForkAddon:
+    """Separate native mitmproxy fork addon. Never breaks proxy; no injected upstream."""
+
+    def __init__(
+        self,
+        source_wal: str,
+        *,
+        at: int,
+        child_wal: str,
+        edit: dict[str, Any] | None = None,
+        ignore_fields: Iterable[str] = (),
+        normalizers: Iterable[dict[str, Any]] = (),
+        boundary: str = BOUNDARY_COMPLETE_ORDINAL,
+        workspace_snapshot: WorkspaceSnapshot | str | None = None,
+        workspace_target: str | None = None,
+        restore_workspace: bool = True,
+        kind: str = "http",
+        trigger_url_substring: str | None = None,
+    ):
+        self.source_wal = os.path.abspath(source_wal)
+        self.at = at
+        self.child_wal = os.path.abspath(child_wal)
+        self.edit = edit
+        self.ignore_fields = tuple(ignore_fields)
+        self.normalizers = tuple(normalizers)
+        self.boundary = boundary
+        self.workspace_snapshot = workspace_snapshot
+        self.workspace_target = workspace_target
+        self.restore_workspace = restore_workspace
+        self.kind = kind
+        self.trigger_url_substring = trigger_url_substring
+        self._started = False
+        self._child_tmp: str | None = None
+        self._writer: WalWriter | None = None
+        self._original_bytes: bytes | None = None
+        self._original_sha256: str | None = None
+        self._forked_from: dict[str, Any] | None = None
+        self.errors: list[tuple[str, str]] = []
+        self.workspace_restored: str | None = None
+
+    # -- trigger --
+    def request(self, flow: Any) -> None:
+        try:
+            if not self._started:
+                url = str(getattr(getattr(flow, "request", None), "url", "") or "")
+                if self.trigger_url_substring is not None and self.trigger_url_substring not in url:
+                    return
+                self._begin(flow)              # replay prefix + restore + scaffold; leave flow.response unset
+        except ConnectionReset:
+            self._fail_cleanup()
+            _kill_flow(flow)                   # prevent native forwarding; no fake success
+            raise                              # RecordedError in prefix -> ConnectionReset (honest)
+        except Exception as e:
+            self.errors.append(("request", repr(e)))
+            self._fail_cleanup()
+
+    def _begin(self, flow: Any) -> None:
+        # read ORIGINAL once; never modify; verify sha
+        with open(self.source_wal, "rb") as fh:
+            self._original_bytes = fh.read()
+        self._original_sha256 = hashlib.sha256(self._original_bytes).hexdigest()
+
+        fr = ForkedReplayer(self.source_wal, at=self.at, edit=self.edit,
+                            ignore_fields=self.ignore_fields, normalizers=self.normalizers,
+                            boundary=self.boundary, wal_sha256=self._original_sha256)
+
+        # replay recorded prefix 1..N-1 ordered + explicit Step N (recorded originals match)
+        for call in sorted(getattr(fr, "_prefix", []), key=lambda c: c.request.seq):
+            m, u, _h, b = _req_view(call)
+            fr.replay_prefix(m, u, body=b, event_id=call.request.event_id, step=call.request.step)
+        self._forked_from = fr.forked_from.to_dict()
+        nreq = fr.step_n_request()
+
+        # restore workspace snapshot BEFORE live execution
+        if self.restore_workspace and self.workspace_snapshot is not None and self.workspace_target is not None:
+            self.workspace_restored = restore_snapshot(self.workspace_snapshot, self.workspace_target)
+
+        # child WAL scaffold (atomic temp; original untouched)
+        child_dir = os.path.dirname(self.child_wal) or "."
+        os.makedirs(child_dir, exist_ok=True)
+        fd, self._child_tmp = tempfile.mkstemp(prefix=".native-fork-", suffix=".wal", dir=child_dir)
+        os.close(fd)
+        self._writer = _EventWalWriter(self._child_tmp, run_id="native-live-fork", assign_step=True)
+
+        # record Step N (not fabricated live response)
+        n_body = nreq.get("body")
+        sN = self._writer.write_request(kind=self.kind, method=nreq.get("method", "GET"),
+                                        url=nreq.get("url", ""), headers=nreq.get("headers"),
+                                        body=n_body if n_body is None else n_body.encode("utf-8"), step=self.at,
+                                        event_id=(fr._n_call.request.event_id if fr._n_call else None))
+        self._writer.write_response(parent_seq=sN, kind=self.kind, status=None, response=None,
+                                    error={"type": "fork_boundary", "message": "step N replayed; live begins at N+1"})
+
+        # TF-10: deterministic step numbering; prefix Step N (== at) cannot collide with live N+1/N+2/N+3.
+        # WalWriter `_assign_step` explicit step does not advance its counter, so seed it past N.
+        self._writer._step = self.at + 1
+
+        self._started = True
+
+        # rewrite current flow to first recorded N+1; let MITMPROXY natively forward (no injected upstream)
+        live_after = _calls_after_boundary(self._original_bytes, self.source_wal, self.at, self.boundary)
+        if live_after:
+            m, u, h, b = _req_view(live_after[0])
+            _apply_request(flow, m, u, h, b)
+        # flow.response intentionally left UNSET -> native server-side forwarding
+
+    # -- record ACTUAL forwarded responses --
+    def response(self, flow: Any) -> None:
+        if not self._started or self._writer is None:
+            return
+        try:
+            resp = getattr(flow, "response", None)
+            req = flow.request
+            # don't record our own synthetic boundary; don't record if nothing forwarded
+            if resp is None:
+                return
+            if _is_synthetic(resp):
+                return
+            raw_req = req.content or b""
+            ev = _event_id(flow)
+            s = self._writer.write_request(kind=self.kind, method=req.method, url=req.url,
+                                           headers=_norm_headers(_hdrs(req.headers)), body=raw_req, event_id=ev)
+            raw_resp = resp.content or b""
+            self._writer.write_response(parent_seq=s, kind=self.kind, status=resp.status_code,
+                                        headers=_norm_headers(_hdrs(resp.headers)), body=raw_resp, event_id=ev)
+        except Exception as e:
+            self.errors.append(("response", repr(e)))
+
+    def error(self, flow: Any) -> None:
+        if not self._started or self._writer is None:
+            return
+        try:
+            req = flow.request
+            s = self._writer.write_request(kind=self.kind, method=req.method, url=req.url,
+                                           headers=_norm_headers(_hdrs(req.headers)), body=req.content or b"")
+            self._writer.write_response(parent_seq=s, kind=self.kind, response=None,
+                                        error={"type": "proxy_error", "message": str(getattr(flow, "error", ""))[:200] or "proxy error"})
+        except Exception as e:
+            self.errors.append(("error", repr(e)))
+
+    # -- atomic finalize / cleanup --
+    def done(self) -> None:
+        try:
+            if self._writer is not None:
+                self._writer.close()
+                self._writer = None
+            if self._child_tmp and self._started:
+                tmp = self._child_tmp
+                add_forked_from_in_band(tmp, self._forked_from or {}, original_wal=self.source_wal)
+                os.replace(tmp, self.child_wal)         # atomic child; original untouched
+                self._child_tmp = None
+            self._verify_original()
+        except Exception as e:
+            self.errors.append(("done", repr(e)))
+            self._fail_cleanup()
+
+    def _verify_original(self) -> None:
+        if self._original_bytes is None:
+            return
+        with open(self.source_wal, "rb") as fh:
+            if fh.read() != self._original_bytes:       # byte-for-byte check
+                raise RuntimeError("original WAL modified!")
+
+    def _fail_cleanup(self) -> None:
+        try:
+            if self._writer is not None:
+                self._writer.close()
+                self._writer = None
+        except Exception:
+            pass
+        try:
+            if self._child_tmp and os.path.lexists(self._child_tmp):
+                os.unlink(self._child_tmp)              # safe partial cleanup; only our temp
+        except OSError:
+            pass
+        self._child_tmp = None
+
+    @property
+    def original_sha256(self) -> str | None:
+        return self._original_sha256
+
+    @property
+    def forked_from(self) -> dict[str, Any] | None:
+        return self._forked_from
+
+
+def _kill_flow(flow: Any) -> None:
+    kill = getattr(flow, "kill", None)
+    if callable(kill):
+        try:
+            kill()
+        except Exception:
+            pass
+
+
+def _hdrs(h: Any) -> dict[str, str]:
+    if not h:
+        return {}
+    out: dict[str, str] = {}
+    try:
+        it = h.items()
+    except AttributeError:
+        it = h
+    for item in it:
+        if not (isinstance(item, (tuple, list)) and len(item) >= 2):
+            continue
+        k, v = item[0], item[1]
+        ks = k.decode('latin-1') if isinstance(k, (bytes, bytearray)) else str(k)
+        vs = v.decode('latin-1') if isinstance(v, (bytes, bytearray)) else str(v)
+        out[ks] = vs
+    return out
+
+
+def _is_synthetic(resp: Any) -> bool:
+    h = getattr(resp, "headers", None)
+    if not h:
+        return False
+    try:
+        v = h.get(SYNTHETIC_MARK)
+    except AttributeError:
+        v = None
+    return bool(v)
+
+
+def _calls_after_boundary(raw: bytes, source: str, at: int, boundary: str) -> list[WalCall]:
+    calls = sorted(_load_calls_from_bytes(raw, source=source), key=lambda c: c.request.seq)
+    n_idx = _locate_boundary(calls, at, boundary)
+    return [c for c in calls[n_idx + 1:] if not _incomplete(c)]

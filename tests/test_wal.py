@@ -343,3 +343,13 @@ class C21EventIdStepTests(TmpCase):
         for c in calls:
             assert c.response is not None
             self.assertEqual(c.response.parent_seq, c.request.seq)  # correlation intact
+
+
+class WalFileModeTests(unittest.TestCase):
+    def test_new_wal_created_owner_only_0600(self) -> None:
+        import os, stat, tempfile
+        from traceforge.wal import WalWriter
+        tmp = tempfile.mkdtemp(); p = os.path.join(tmp, "new.wal")
+        with WalWriter(p, run_id="r"):
+            pass
+        self.assertEqual(stat.S_IMODE(os.stat(p).st_mode) & 0o777, 0o600)

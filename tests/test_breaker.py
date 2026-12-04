@@ -41,6 +41,24 @@ class BreakerTests(unittest.TestCase):
         b.reset(); self.assertFalse(b.frozen)
 
 
+
+
+class SyntheticCircuitFilterTests(unittest.TestCase):
+    """TF-13: synthetic 503 (X-TraceForge-Circuit: open) never enters CircuitBreakerHook accounting."""
+
+    def _synthetic(self, url="u"):
+        from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+        req = WalRequestRecord(seq=0, ts="", run_id="", kind="http", request=WalRequest(method="GET", url=url))
+        resp = WalResponseRecord(seq=1, ts="", run_id="", kind="http", parent_seq=0,
+                                 response=WalResponse(status=503, headers={"X-TraceForge-Circuit": "open"}, body="circuit open"))
+        return WalCall(request=req, response=resp)
+
+    def test_synthetic_503_not_loop_or_token(self) -> None:
+        h = CircuitBreakerHook(CircuitBreaker(repeat=3, token_budget=1))
+        # would trip TokenBurn + CircuitOpen if synthetic counted; it must not
+        h.feed([self._synthetic(), self._synthetic(), self._synthetic()])
+        self.assertFalse(h.frozen)
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -50,6 +68,24 @@ class HookTests(unittest.TestCase):
         with self.assertRaises(CircuitOpen): h.feed([failing(0), failing(1)])
         self.assertTrue(h.frozen); self.assertEqual(len(seen),1)
 
+
+
+
+class SyntheticCircuitFilterTests(unittest.TestCase):
+    """TF-13: synthetic 503 (X-TraceForge-Circuit: open) never enters CircuitBreakerHook accounting."""
+
+    def _synthetic(self, url="u"):
+        from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+        req = WalRequestRecord(seq=0, ts="", run_id="", kind="http", request=WalRequest(method="GET", url=url))
+        resp = WalResponseRecord(seq=1, ts="", run_id="", kind="http", parent_seq=0,
+                                 response=WalResponse(status=503, headers={"X-TraceForge-Circuit": "open"}, body="circuit open"))
+        return WalCall(request=req, response=resp)
+
+    def test_synthetic_503_not_loop_or_token(self) -> None:
+        h = CircuitBreakerHook(CircuitBreaker(repeat=3, token_budget=1))
+        # would trip TokenBurn + CircuitOpen if synthetic counted; it must not
+        h.feed([self._synthetic(), self._synthetic(), self._synthetic()])
+        self.assertFalse(h.frozen)
 
 if __name__ == "__main__":
     unittest.main()

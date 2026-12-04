@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable, Iterator, Union
 
+from .redact import DEFAULT_REDACTED_VALUE, DEFAULT_SENSITIVE_HEADERS, redact_headers
+
 WAL_VERSION = 1
 REQUEST_PHASE = "request"
 RESPONSE_PHASE = "response"
@@ -397,16 +399,21 @@ def _recover_last_step(path: str, run_id: str | None) -> int:
 class WalWriter:
     """Append-only WAL writer. request-first; flush + fsync per line; ``seq`` recovered on open."""
 
-    def __init__(self, path: str | os.PathLike[str], *, run_id: str | None = None, assign_step: bool = False):
+    def __init__(self, path: str | os.PathLike[str], *, run_id: str | None = None, assign_step: bool = False,
+                 sensitive_headers: Any = None, redacted_value: str = DEFAULT_REDACTED_VALUE):
         self.path = os.fspath(path)
         self.run_id = run_id or new_run_id()
         parent = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(parent, exist_ok=True)
         self._seq = _recover_last_seq(self.path) + 1
         self._assign_step = assign_step
+        self.sensitive_headers = DEFAULT_SENSITIVE_HEADERS if sensitive_headers is None else frozenset(s.lower() for s in sensitive_headers)
+        self.redacted_value = redacted_value
         self._step_lock = threading.Lock()
         self._step = _recover_last_step(self.path, self.run_id) + 1 if assign_step else 0
-        self._fh = open(self.path, "a", encoding="utf-8")
+        # create new WAL with owner-only 0o600; do NOT chmod/change existing files
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        self._fh = os.fdopen(fd, "a", encoding="utf-8")
 
     # -- low level --
     def _append(self, record: dict[str, Any]) -> int:
@@ -445,7 +452,7 @@ class WalWriter:
         self._seq += 1
         record = WalRequestRecord(
             seq=seq, ts=ts or _iso_now(), run_id=self.run_id, kind=kind,
-            request=WalRequest(method=method, url=url, headers=_norm_headers(headers),
+            request=WalRequest(method=method, url=url, headers=_norm_headers(redact_headers(headers, sensitive_headers=self.sensitive_headers, redacted_value=self.redacted_value)),
                                body=text, body_encoding=enc, body_sha256=digest),
             step=assigned_step,
         )
@@ -471,7 +478,7 @@ class WalWriter:
             raise WalSchemaError(f"write_response: parent_seq must be int >= 0, got {parent_seq!r}")
         if response is _UNSET:
             text, enc, digest = encode_body(body)
-            response = WalResponse(status=status, headers=_norm_headers(headers), body=text,
+            response = WalResponse(status=status, headers=_norm_headers(redact_headers(headers, sensitive_headers=self.sensitive_headers, redacted_value=self.redacted_value)), body=text,
                                    body_encoding=enc, body_sha256=digest)
         wal_error: WalError | None = None
         if error is not None:

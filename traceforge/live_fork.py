@@ -97,7 +97,12 @@ def live_fork(
 
     child_dir = os.path.dirname(child_wal) or "."
     os.makedirs(child_dir, exist_ok=True)
-    tmp_child = tempfile.mktemp(prefix=".live-fork-", suffix=".wal", dir=child_dir)
+    # P1.1 O_EXCL hardening: never overwrite/truncate a pre-existing destination.
+    if os.path.lexists(child_wal):
+        raise ValueError(f"child_wal already exists; refusing to overwrite: {child_wal!r}")
+    # exclusive secure temp (mkstemp O_EXCL); not insecure tempfile.mktemp
+    fd, tmp_child = tempfile.mkstemp(prefix=".live-fork-", suffix=".wal", dir=child_dir)
+    os.close(fd)
 
     live_calls = 0
     try:
@@ -122,7 +127,7 @@ def live_fork(
         # in-band forked_from on first request + atomic sidecar
         add_forked_from_in_band(tmp_child, forked_from, original_wal=source_wal)
         sidecar = write_forked_from(forked_from, child_dir)
-        os.replace(tmp_child, child_wal)   # atomic child; original untouched
+        _atomic_create_no_overwrite(tmp_child, child_wal)   # atomic O_EXCL; never overwrites existing; original untouched
     except Exception:
         try:
             if os.path.lexists(tmp_child):
@@ -164,3 +169,25 @@ def _calls_after_boundary(source_wal: str, fr: ForkedReplayer, raw: bytes,
     calls = sorted(_load_calls_from_bytes(raw, source=source_wal), key=lambda c: c.request.seq)
     n_idx = _locate_boundary(calls, at, boundary)
     return [c for c in calls[n_idx + 1:] if not _incomplete(c)]
+
+def _atomic_create_no_overwrite(tmp: str, dst: str) -> None:
+    """Atomically create `dst` without overwriting. `os.link` fails if `dst` exists (O_EXCL-style).
+
+    Failure cleanup removes ONLY `tmp` (ours), never a pre-existing `dst`. Atomic + no-clobber.
+    """
+    try:
+        os.link(tmp, dst)            # atomic; fails FileExistsError if dst exists; no clobber
+    except (OSError, NotImplementedError):
+        # fallback: O_EXCL create + copy (still never truncate a pre-existing dst)
+        import shutil
+        fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as out, open(tmp, "rb") as inp:
+                shutil.copyfileobj(inp, out)
+        except Exception:
+            try: os.unlink(dst)
+            except OSError: pass
+            raise
+    finally:
+        try: os.unlink(tmp)
+        except OSError: pass

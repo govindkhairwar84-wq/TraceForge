@@ -96,5 +96,55 @@ class LiveForkTests(unittest.TestCase):
         self.assertEqual(open(self.src, "rb").read(), self.src_bytes)  # original unchanged
 
 
+
+
+class OExclHardeningTests(unittest.TestCase):
+    def test_existing_destination_not_overwritten(self) -> None:
+        tmp = tempfile.mkdtemp(); src = os.path.join(tmp, "s.wal"); _build_source(src)
+        child = os.path.join(tmp, "child.wal")
+        with open(child, "wb") as fh:
+            fh.write(b"PREEXISTING")
+        before_src = open(src, "rb").read()
+        with self.assertRaises(Exception):
+            live_fork(src, at=1, upstream=lambda *x: LiveResponse(200, {}, b"x"), child_wal=child)
+        self.assertEqual(open(child, "rb").read(), b"PREEXISTING")   # not overwritten/truncated
+        self.assertEqual(open(src, "rb").read(), before_src)         # original unchanged
+
+    def test_concurrent_creation_does_not_clobber_and_cleans_own_tmp(self) -> None:
+        from traceforge.live_fork import _atomic_create_no_overwrite
+        tmp = tempfile.mkdtemp()
+        t = os.path.join(tmp, "tmp.wal"); dst = os.path.join(tmp, "dst.wal")
+        with open(t, "wb") as fh: fh.write(b"NEW")
+        with open(dst, "wb") as fh: fh.write(b"KEEP")   # concurrent creation before atomic create
+        with self.assertRaises(Exception):
+            _atomic_create_no_overwrite(t, dst)
+        self.assertEqual(open(dst, "rb").read(), b"KEEP")  # no clobber
+        self.assertFalse(os.path.lexists(t))                # only our tmp removed
+
+    def test_real_concurrent_creation_one_winner_no_clobber(self) -> None:
+        import threading
+        from traceforge.live_fork import _atomic_create_no_overwrite
+        tmp = tempfile.mkdtemp(); dst = os.path.join(tmp, "dst.wal")
+        t1 = os.path.join(tmp, "t1"); t2 = os.path.join(tmp, "t2")
+        open(t1, "wb").write(b"A"); open(t2, "wb").write(b"B")
+        results = []
+        def worker(t, payload):
+            try:
+                _atomic_create_no_overwrite(t, dst); results.append("ok")
+            except Exception:
+                results.append("fail")
+        th = [threading.Thread(target=worker, args=(t1, b"A")), threading.Thread(target=worker, args=(t2, b"B"))]
+        [x.start() for x in th]; [x.join() for x in th]
+        self.assertEqual(sorted(results), ["fail", "ok"])          # exactly one winner
+        self.assertIn(open(dst, "rb").read(), (b"A", b"B"))       # single payload, no clobber
+
+    def test_failure_cleanup_does_not_delete_preexisting(self) -> None:
+        tmp = tempfile.mkdtemp(); src = os.path.join(tmp, "s.wal"); _build_source(src)
+        child = os.path.join(tmp, "child.wal"); open(child, "wb").write(b"KEEP")
+        def boom(*x): raise RuntimeError("upstream boom")
+        with self.assertRaises(Exception):
+            live_fork(src, at=1, upstream=boom, child_wal=child)
+        self.assertEqual(open(child, "rb").read(), b"KEEP")  # pre-existing preserved on failure
+
 if __name__ == "__main__":
     unittest.main()

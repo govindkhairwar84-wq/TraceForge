@@ -411,4 +411,4 @@ def match_key_normalized(
     """C2 match key with conservative normalization. `match_key` (C1) is unchanged."""
     canon = normalize_for_match(body, ignore_fields=ignore_fields, normalizers=normalizers)
     digest = sha256_hex(canon.encode("utf-8")) if canon is not None else None
-    return match_key(method, url, digest)
+    return match_key(method, url, _canon_body_sha(digest))

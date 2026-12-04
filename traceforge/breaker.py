@@ -69,7 +69,8 @@ class CircuitBreakerHook:
 
     def feed(self, calls: Iterable[WalCall]) -> int | None:
         try:
-            return self.breaker.check(calls)
+            # TF-13: synthetic circuit responses never enter loop detection or token accounting.
+            return self.breaker.check([c for c in calls if not _is_synthetic_circuit_response(c)])
         except (CircuitOpen, TokenBurn) as e:
             if self.on_trip is not None:
                 self.on_trip(e)
@@ -78,3 +79,22 @@ class CircuitBreakerHook:
     @property
     def frozen(self) -> bool:
         return self.breaker.frozen
+
+
+CIRCUIT_HEADER = "X-TraceForge-Circuit"
+
+
+def _is_synthetic_circuit_response(call: WalCall) -> bool:
+    """True if `call` response is a synthetic circuit-open response (`X-TraceForge-Circuit: open`)."""
+    rec = call.response
+    if rec is None or rec.response is None:
+        return False
+    headers = rec.response.headers or {}
+    try:
+        items = headers.items()
+    except AttributeError:
+        items = headers
+    for k, v in items:
+        if str(k).lower() == CIRCUIT_HEADER.lower() and str(v) == "open":
+            return True
+    return False

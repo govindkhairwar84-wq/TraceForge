@@ -5,3 +5,6 @@ __pycache__/
 .pytest_cache/
 *.wal
 # WAL can contain prompts/responses; headers are redacted, bodies are NOT. Never commit.
+smoke_report.txt
+preflight_report.txt
+PROBLEM_LOG.md

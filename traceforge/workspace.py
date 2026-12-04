@@ -99,22 +99,65 @@ def _safe_remove_created(path: str) -> None:
         pass
 
 
+def _st_sig(st: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
 def _read_regular(full: str) -> bytes:
-    """Read a regular file with `O_NOFOLLOW`; re-stat; reject symlink / non-regular. Never reads target."""
-    fd = os.open(full, os.O_RDONLY | _O_NOFOLLOW)
+    """Read a regular file `O_NOFOLLOW`; pinned parent `dir_fd`; identity/metadata re-checked around read.
+
+    Rejects symlink / non-regular / directory replacement; `os.path.samestat` + size/mtime/ctime/ino re-check
+    reduces in-place-mutation TOCTOU. NOT a proof against adversarial races (see `_safe_copy_tree` hash checks).
+    Never reads a symlink target.
+    """
+    full = os.path.abspath(full)
+    parent = os.path.dirname(full) or os.sep
+    name = os.path.basename(full)
+    _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+    dir_fd = os.open(parent, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise UnsafePath(f"not a regular file: {full}")
-        chunks: list[bytes] = []
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        return b"".join(chunks)
+        lst_before = os.lstat(name, dir_fd=dir_fd)
+        if stat.S_ISLNK(lst_before.st_mode) or not stat.S_ISREG(lst_before.st_mode):
+            raise UnsafePath(f"not a regular file / symlink: {full}")
+        fd = os.open(name, os.O_RDONLY | _O_NOFOLLOW, dir_fd=dir_fd)
+        try:
+            st1 = os.fstat(fd)
+            if not stat.S_ISREG(st1.st_mode):
+                raise UnsafePath(f"not a regular file: {full}")
+            if not os.path.samestat(lst_before, st1):
+                raise UnsafePath(f"file identity changed before read: {full}")
+            sig1 = _st_sig(st1)
+            chunks: list[bytes] = []
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            data = b"".join(chunks)
+            st2 = os.fstat(fd)
+            # re-read to detect in-place mutation during first read
+            os.lseek(fd, 0, os.SEEK_SET)
+            re_chunks: list[bytes] = []
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                re_chunks.append(chunk)
+            st3 = os.fstat(fd)
+            lst_after = os.lstat(name, dir_fd=dir_fd)
+            if _st_sig(st2) != sig1 or _st_sig(st3) != sig1:
+                raise UnsafePath(f"file modified during read: {full}")
+            if stat.S_ISLNK(lst_after.st_mode) or not stat.S_ISREG(lst_after.st_mode):
+                raise UnsafePath(f"not regular / symlink after read: {full}")
+            if not os.path.samestat(st1, lst_after) or _st_sig(lst_after) != sig1:
+                raise UnsafePath(f"file identity/metadata changed during read: {full}")
+            if b"".join(re_chunks) != data:
+                raise UnsafePath(f"file content changed during read: {full}")
+            return data
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
+        os.close(dir_fd)
 
 
 def _safe_copy_tree(src: str, dst: str) -> None:
@@ -124,8 +167,9 @@ def _safe_copy_tree(src: str, dst: str) -> None:
     (never a pre-existing destination; `exist_ok=False`; no symlink follow). Original exception
     is re-raised. Partial-copy is not left behind.
     """
-    entries = _scan_tree(src)                              # validate source (no symlinks/unsupported)
     src = os.path.abspath(src)
+    src_sha_before = tree_sha256(src)                      # TF-07: verify source unchanged across copy
+    entries = _scan_tree(src)                              # validate source (no symlinks/unsupported)
     created_dest = False
     try:
         os.makedirs(dst, exist_ok=False)                   # pre-existing dst -> error; not touched
@@ -149,8 +193,14 @@ def _safe_copy_tree(src: str, dst: str) -> None:
                 shutil.copystat(full, target, follow_symlinks=False)
             except OSError:
                 pass
-        # re-scan output: no symlinks/unsupported introduced
-        _scan_tree(dst)
+        # TF-07: detect concurrent source mutation / inconsistent copy (not full openat race-freedom).
+        if tree_sha256(src) != src_sha_before:
+            raise UnsafePath("source changed during copy")
+        # re-scan output: no symlinks/unsupported introduced + copied tree hash matches source
+        if _scan_tree(dst) is None:
+            pass
+        if tree_sha256(dst) != src_sha_before:
+            raise UnsafePath("copied tree hash mismatch")
     except Exception:
         if created_dest:
             _safe_remove_created(dst)                      # only cleanup what we created

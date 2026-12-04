@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 from urllib.parse import urlparse
 
+from .redact import DEFAULT_REDACTED_VALUE, DEFAULT_SENSITIVE_HEADERS, _header_items, _to_str, redact_headers  # noqa: F401
 from .wal import WalError, WalWriter
 
 # mitmproxy is optional at import time; the addon hooks below only need duck-typed flows.
@@ -45,43 +46,6 @@ except Exception:  # pragma: no cover
 # --------------------------------------------------------------------------- #
 # sensitive header redaction
 # --------------------------------------------------------------------------- #
-
-DEFAULT_REDACTED_VALUE = "[REDACTED]"
-
-DEFAULT_SENSITIVE_HEADERS: frozenset[str] = frozenset({
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "set-cookie",
-    "api-key",
-    "apikey",
-    "x-api-key",
-    "x-goog-api-key",
-    "x-goog-iam-authorization-token",
-    "openai-api-key",
-    "anthropic-api-key",
-    "x-auth-token",
-    "x-access-token",
-    "x-session-token",
-    "x-session-id",
-    "x-csrf-token",
-    "x-xsrf-token",
-    "csrf-token",
-    "xsrf-token",
-    "x-secret",
-    "secret",
-    "x-amz-security-token",
-    "x-amz-signature",
-    "session",
-    "sessionid",
-    "token",
-})
-
-# substrings that mark a header sensitive even if not in the explicit set
-_SENSITIVE_SUBSTRINGS: tuple[str, ...] = (
-    "api-key", "apikey", "secret", "token", "authorization", "cookie",
-    "session", "password", "credential", "csrf", "xsrf", "api_key",
-)
 
 # --------------------------------------------------------------------------- #
 # LLM detection (kind)
@@ -105,60 +69,6 @@ LLM_URL_MARKERS: tuple[str, ...] = (
 def classify_kind(url: str) -> str:
     u = (url or "").lower()
     return "llm" if any(m in u for m in LLM_URL_MARKERS) else "http"
-
-
-# --------------------------------------------------------------------------- #
-# header helpers
-# --------------------------------------------------------------------------- #
-
-def _to_str(v: Any) -> str:
-    if isinstance(v, (bytes, bytearray)):
-        return bytes(v).decode("latin-1")
-    return str(v)
-
-
-def _header_items(headers: Any) -> list[tuple[str, str]]:
-    if headers is None:
-        return []
-    if isinstance(headers, dict):
-        items: Any = headers.items()
-    else:
-        try:
-            items = headers.items(multi=True)  # mitmproxy Headers
-        except TypeError:
-            try:
-                items = headers.items()
-            except AttributeError:
-                items = list(headers)
-    out: list[tuple[str, str]] = []
-    for k, v in items:
-        out.append((_to_str(k), _to_str(v)))
-    return out
-
-
-def _is_sensitive(name: str, sensitive_headers: Iterable[str]) -> bool:
-    n = name.lower().strip()
-    n_norm = n.replace("_", "-")
-    sensitive = {s.lower() for s in sensitive_headers}
-    if n in sensitive or n_norm in sensitive:
-        return True
-    return any(sub in n_norm for sub in _SENSITIVE_SUBSTRINGS)
-
-
-def redact_headers(
-    headers: Any,
-    *,
-    sensitive_headers: Iterable[str] = DEFAULT_SENSITIVE_HEADERS,
-    redacted_value: str = DEFAULT_REDACTED_VALUE,
-) -> list[tuple[str, str]]:
-    """Return header list with sensitive values replaced by `redacted_value`. Names/order preserved."""
-    out: list[tuple[str, str]] = []
-    for name, value in _header_items(headers):
-        if _is_sensitive(name, sensitive_headers):
-            out.append((name, redacted_value))
-        else:
-            out.append((name, value))
-    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -400,7 +310,9 @@ class TraceForgeRecorder:
         max_buffered_bytes: int = 16 * 1024 * 1024,
     ):
         self.wal_path = os.fspath(wal_path)
-        self.wal = _EventWalWriter(self.wal_path, run_id=run_id)
+        self.wal = _EventWalWriter(self.wal_path, run_id=run_id,
+                                    sensitive_headers=(frozenset(s.lower() for s in sensitive_headers) if sensitive_headers is not None else DEFAULT_SENSITIVE_HEADERS),
+                                    redacted_value=redacted_value)
         self.allowed_hosts: frozenset[str] = frozenset(
             h.strip() for h in (allowed_hosts or []) if h and h.strip()
         )

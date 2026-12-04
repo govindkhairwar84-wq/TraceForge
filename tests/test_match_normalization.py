@@ -99,5 +99,19 @@ class NormalizeForMatchTests(unittest.TestCase):
         self.assertIsNone(normalize_for_match(None))
 
 
+
+
+class NoBodyConsistencyTests(unittest.TestCase):
+    """TF-11: GET no-body equivalent keys across match_key_normalized (match_key unchanged)."""
+
+    def test_get_no_body_none_vs_empty_key_match(self) -> None:
+        self.assertEqual(
+            match_key_normalized("GET", "https://x", None),
+            match_key_normalized("GET", "https://x", b""),
+        )
+        # match_key (C1) itself unchanged: no-body None/'' -> trailing empty, NOT sha256-of-empty
+        self.assertEqual(match_key("GET", "https://x", None), "GET https://x ")
+        self.assertEqual(match_key("GET", "https://x", ""), "GET https://x ")
+
 if __name__ == "__main__":
     unittest.main()

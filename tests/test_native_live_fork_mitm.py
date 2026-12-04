@@ -1,0 +1,222 @@
+"""TF-06 NativeLiveForkAddon regression (FakeFlow; no injected upstream; no C1/C3 change)."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+
+from traceforge.fork import ConnectionReset
+from traceforge.native_live_fork_mitm import NativeLiveForkAddon
+from traceforge.wal import WalWriter
+
+TRIG = "http://127.0.0.1:18080/trigger"
+L1 = "http://127.0.0.1:18080/live1"
+L2 = "http://127.0.0.1:18080/live2"
+
+
+class FakeHeaders(dict):
+    def clear(self): super().clear()
+    def __setitem__(self, k, v): super().__setitem__(k, v)
+
+
+class FakeRequest:
+    def __init__(self, url, method="GET", content=b""):
+        self.url = url; self.method = method; self.headers = FakeHeaders(); self.content = content
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, content=b"ok", headers=None):
+        self.status_code = status_code; self.content = content; self.headers = headers or {}
+
+
+class FakeFlow:
+    def __init__(self, url, response=None, error=None):
+        self.request = FakeRequest(url); self.response = response; self.error = error; self.killed = False
+    def kill(self):
+        self.killed = True
+
+
+def _build_source(path: str) -> None:
+    with WalWriter(path, run_id="r") as w:
+        s1 = w.write_request(kind="http", method="GET", url=TRIG, body=None, step=1)
+        w.write_response(parent_seq=s1, kind="http", status=200, body=b"a", step=1)
+        s2 = w.write_request(kind="http", method="GET", url=L1, body=None, step=2)
+        w.write_response(parent_seq=s2, kind="http", status=200, body=b"r2", step=2)
+        s3 = w.write_request(kind="http", method="GET", url=L2, body=None, step=3)
+        w.write_response(parent_seq=s3, kind="http", status=200, body=b"r3", step=3)
+
+
+class NativeLiveForkTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(); self.src = os.path.join(self.tmp, "s.wal")
+        _build_source(self.src); self.before = open(self.src, "rb").read()
+        self.child = os.path.join(self.tmp, "child.wal")
+
+    def _addon(self, **kw) -> NativeLiveForkAddon:
+        return NativeLiveForkAddon(self.src, at=1, child_wal=self.child, trigger_url_substring="/trigger", **kw)
+
+    def test_native_rewrite_and_record_sequential_and_atomic(self) -> None:
+        a = self._addon()
+        trig = FakeFlow(TRIG)
+        a.request(trig)
+        # native forwarding: flow.request rewritten to first N+1; no synthetic response; no injected upstream
+        self.assertEqual(trig.request.url, L1)
+        self.assertIsNone(trig.response)
+        # actual forwarded responses recorded; sequential incoming forwarded + recorded
+        a.response(FakeFlow(L1, response=FakeResponse(200, b"live1")))
+        a.response(FakeFlow(L2, response=FakeResponse(201, b"live2")))
+        a.done()
+        # original byte-for-byte unchanged
+        self.assertEqual(open(self.src, "rb").read(), self.before)
+        raw = [json.loads(l) for l in open(self.child).read().splitlines() if l.strip()]
+        self.assertEqual([r["seq"] for r in raw], list(range(len(raw))))   # ordered sequence
+        resp = [r for r in raw if r["phase"] == "response"]
+        statuses = [(r.get("response") or {}).get("status") for r in resp]
+        self.assertIn(200, statuses); self.assertIn(201, statuses)         # actual live responses recorded
+        # forked_from in-band on first request
+        self.assertEqual(raw[0]["forked_from"]["step"], 1)
+        self.assertEqual(raw[0]["forked_from"]["wal_sha256"], a.original_sha256)
+        self.assertEqual(a.errors, [])
+
+    def test_recorded_error_in_prefix_connection_reset(self) -> None:
+        # source with recorded error in prefix before N
+        p = os.path.join(self.tmp, "err.wal")
+        with WalWriter(p, run_id="r") as w:
+            s1 = w.write_request(kind="http", method="GET", url=TRIG, body=None, step=1)
+            w.write_response(parent_seq=s1, kind="http", status=200, body=b"a", step=1,
+                             error={"type": "timeout", "message": "boom"})
+            s2 = w.write_request(kind="http", method="GET", url=L1, body=None, step=2)
+            w.write_response(parent_seq=s2, kind="http", status=200, body=b"b", step=2)
+        a = NativeLiveForkAddon(p, at=2, child_wal=os.path.join(self.tmp, "c.wal"))
+        before = open(p, "rb").read()
+        flow = FakeFlow(TRIG)
+        with self.assertRaises(ConnectionReset):
+            a.request(flow)
+        self.assertEqual(open(p, "rb").read(), before)   # original unchanged
+        self.assertFalse(os.path.lexists(os.path.join(self.tmp, "c.wal")))  # partial child cleaned
+        self.assertTrue(flow.killed)                     # mitmproxy forwarding prevented; no fake success
+        self.assertIsNone(flow.response)                 # no synthetic success response
+
+    def test_trigger_filter(self) -> None:
+        a = self._addon()
+        f = FakeFlow(L1)
+        a.request(f)
+        self.assertFalse(a._started)   # filtered; no scaffold; no rewrite
+
+
+    # TF-10: deterministic live assign_step; no prefix/live collision; failed flow doesn't corrupt; child replays ordered.
+    def test_tf10_assign_step_sequential_and_failure(self) -> None:
+        p = os.path.join(self.tmp, "s.wal"); src_child = self.child
+        with WalWriter(p, run_id="r") as w:
+            s1 = w.write_request(kind="http", method="GET", url=TRIG, body=None, step=1)
+            w.write_response(parent_seq=s1, kind="http", status=200, body=b"a", step=1)
+            s2 = w.write_request(kind="http", method="GET", url=L1, body=None, step=2)
+            w.write_response(parent_seq=s2, kind="http", status=200, body=b"1", step=2)
+            s3 = w.write_request(kind="http", method="GET", url=L2, body=None, step=3)
+            w.write_response(parent_seq=s3, kind="http", status=200, body=b"2", step=3)
+        before = open(p, "rb").read()
+        a = NativeLiveForkAddon(p, at=1, child_wal=src_child, trigger_url_substring="/trigger")
+        a.request(FakeFlow(TRIG))
+        a.response(FakeFlow(L1, response=FakeResponse(200, b"x")))   # N+1
+        a.response(FakeFlow(L2, response=FakeResponse(200, b"x")))   # N+2
+        a.error(FakeFlow(L1, error="boom"))                          # failed/interrupted flow
+        a.done()
+        raw = [json.loads(l) for l in open(src_child).read().splitlines() if l.strip()]
+        reqs = [r for r in raw if r["phase"] == "request"]
+        steps = [r["step"] for r in reqs]
+        # deterministic; Step N (==at==1) then live N+1,N+2,... ; no collision; seq ordered
+        self.assertEqual(steps, sorted(steps))
+        self.assertEqual(len(steps), len(set(steps)))
+        self.assertEqual(steps[0], 1)
+        self.assertEqual(steps[1], 2)            # N+1
+        self.assertEqual(steps[2], 3)            # N+2
+        # request/response pairs keep ordered seq + parent linkage
+        seqs = [r["seq"] for r in raw]
+        self.assertEqual(seqs, sorted(seqs))
+        self.assertEqual(seqs, list(range(len(seqs))))
+        # original unchanged
+        self.assertEqual(open(p, "rb").read(), before)
+        # child replays in expected order
+        from traceforge.wal import read_records, pair_calls
+        calls = pair_calls(list(read_records(src_child)))
+        self.assertEqual([c.request.step for c in calls], sorted(c.request.step for c in calls))
+        self.assertEqual([c.request.seq for c in calls], sorted(c.request.seq for c in calls))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+# --- real mitmdump + local fake upstream integration (skipped if mitmdump unavailable) ---
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import http.server
+
+MITMDUMP = "/root/venv/bin/mitmdump" if os.path.exists("/root/venv/bin/mitmdump") else shutil.which("mitmdump")
+
+
+@unittest.skipUnless(MITMDUMP, "mitmdump not available")
+class RealMitmdumpRuntimeTests(unittest.TestCase):
+    def test_native_mitmdump_forwards_and_records_child(self) -> None:
+        tmp = tempfile.mkdtemp(); src = os.path.join(tmp, "s.wal")
+        child = os.path.join(tmp, "child.wal")
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        port = 18481
+
+        hits = {"n": 0}
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits["n"] += 1; body = b"ok"
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            def log_message(self, *a): pass
+        srv = http.server.HTTPServer(("127.0.0.1", port), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        # recorded N+1/N+2 point at local fake upstream; trigger recorded at N points at /trigger on same server
+        with WalWriter(src, run_id="r") as w:
+            s1 = w.write_request(kind="http", method="GET", url=f"http://127.0.0.1:{port}/trigger", body=None, step=1)
+            w.write_response(parent_seq=s1, kind="http", status=200, body=b"a", step=1)
+            s2 = w.write_request(kind="http", method="GET", url=f"http://127.0.0.1:{port}/live1", body=None, step=2)
+            w.write_response(parent_seq=s2, kind="http", status=200, body=b"r2", step=2)
+            s3 = w.write_request(kind="http", method="GET", url=f"http://127.0.0.1:{port}/live2", body=None, step=3)
+            w.write_response(parent_seq=s3, kind="http", status=200, body=b"r3", step=3)
+        before = open(src, "rb").read()
+
+        entry = os.path.join(tmp, "entry.py")
+        with open(entry, "w") as fh:
+            fh.write(
+                "from traceforge.native_live_fork_mitm import NativeLiveForkAddon\n"
+                f"addons = [NativeLiveForkAddon({src!r}, at=1, child_wal={child!r}, trigger_url_substring='/trigger')]\n"
+            )
+        env = dict(os.environ, PYTHONPATH=repo + os.pathsep + os.environ.get("PYTHONPATH", ""))
+        proc = subprocess.Popen([MITMDUMP, "-s", entry, "--listen-host", "127.0.0.1", "--listen-port", "18081"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        try:
+            time.sleep(6)
+            import urllib.request
+            def via_proxy(url):
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": "http://127.0.0.1:18081"}))
+                try:
+                    return opener.open(url, timeout=15).status
+                except Exception:
+                    return 0
+            s_trig = via_proxy(f"http://127.0.0.1:{port}/trigger")
+            s2 = via_proxy(f"http://127.0.0.1:{port}/live2")
+            time.sleep(2)
+        finally:
+            proc.terminate()
+            try: proc.wait(timeout=5)
+            except Exception: proc.kill()
+            srv.shutdown()
+
+        self.assertEqual(s_trig, 200)
+        self.assertEqual(s2, 200)
+        self.assertTrue(os.path.exists(child))
+        self.assertEqual(open(src, "rb").read(), before)   # original WAL byte-identical
+        raw = [json.loads(l) for l in open(child).read().splitlines() if l.strip()]
+        self.assertGreaterEqual(len(raw), 4)               # step N + at least 2 live request/response pairs
+        self.assertIn("forked_from", raw[0])
+        self.assertGreaterEqual(hits["n"], 2)              # native upstream hits
