@@ -597,8 +597,13 @@ CIRCUIT_HEADER = "X-TraceForge-Circuit"
 
 
 def _is_synthetic_circuit(resp: Any) -> bool:
-    """True if response carries `X-TraceForge-Circuit: open` (synthetic circuit response)."""
+    """True if synthetic circuit response (marker or 503 + `X-TraceForge-Circuit: open`). Upstream 200 not."""
     if resp is None:
+        return False
+    if getattr(resp, "_traceforge_synthetic_circuit", False):
+        return True
+    status = getattr(resp, "status_code", None)
+    if status != 503:
         return False
     headers = getattr(resp, "headers", None)
     if not headers:

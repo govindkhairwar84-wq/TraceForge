@@ -81,6 +81,11 @@ def _hdrs(h: Any) -> dict[str, str]:
 def _is_synthetic(flow_response: Any) -> bool:
     if flow_response is None:
         return False
+    if getattr(flow_response, "_traceforge_synthetic_circuit", False):
+        return True
+    status = getattr(flow_response, "status_code", None)
+    if status != SYNTHETIC_STATUS:
+        return False                      # upstream 200 + spoofed header is NOT synthetic
     headers = _hdrs(getattr(flow_response, "headers", None))
     for k, v in headers.items():
         if k.lower() == CIRCUIT_HEADER.lower() and v == "open":
@@ -92,14 +97,38 @@ def _make_synthetic() -> Any:
     headers = {CIRCUIT_HEADER: "open", "Content-Type": "text/plain"}
     try:
         from mitmproxy.http import Response  # type: ignore
-        return Response.make(SYNTHETIC_STATUS, SYNTHETIC_BODY, headers)
+        resp = Response.make(SYNTHETIC_STATUS, SYNTHETIC_BODY, headers)
+        try:
+            resp._traceforge_synthetic_circuit = True  # noqa: SLF001 - internal marker
+        except Exception:
+            pass
+        return resp
     except Exception:
         class _Synthetic:
             def __init__(self, hdrs):
                 self.status_code = SYNTHETIC_STATUS
                 self.content = SYNTHETIC_BODY
                 self.headers = hdrs
+                self._traceforge_synthetic_circuit = True
         return _Synthetic(headers)
+
+
+def _strip_spoofed_circuit_header(resp: Any) -> None:
+    """Remove `X-TraceForge-Circuit` from an UPSTREAM response (not breaker-generated)."""
+    if resp is None or getattr(resp, "_traceforge_synthetic_circuit", False):
+        return
+    headers = getattr(resp, "headers", None)
+    if not headers:
+        return
+    for key in (CIRCUIT_HEADER, CIRCUIT_HEADER.lower()):
+        try:
+            del headers[key]
+        except (KeyError, TypeError, AttributeError):
+            pass
+    try:
+        headers.remove(CIRCUIT_HEADER)  # mitmproxy Headers.remove
+    except (KeyError, TypeError, AttributeError, ValueError):
+        pass
 
 
 def _request_record(flow: Any, seq: int) -> WalRequestRecord:
@@ -141,8 +170,10 @@ class BreakerAddon:
 
     def response(self, flow: Any) -> None:
         resp = getattr(flow, "response", None)
-        if _is_synthetic(resp):
+        synthetic = _is_synthetic(resp) or getattr(resp, "_traceforge_synthetic_circuit", False)
+        if synthetic:
             return  # never feed synthetic 503
+        _strip_spoofed_circuit_header(resp)   # upstream cannot spoof breaker's header
         key = _client_key(flow)
         st = self._st(key)
         req_rec = _request_record(flow, st.seq)
