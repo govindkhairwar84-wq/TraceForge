@@ -24,11 +24,11 @@ check() {
 # 1. not root
 if [ "$(id -u 2>/dev/null || echo 0)" != "0" ]; then check "not_root" 1; else check "not_root" 0; fi
 
-# 2. python3 >= 3.9
-if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,9) else 1)' 2>/dev/null; then
-  check "python3_ge_3_9" 1
+# 2. python3 >= 3.11 (matches pyproject requires-python >=3.11)
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)' 2>/dev/null; then
+  check "python3_ge_3_11" 1
 else
-  check "python3_ge_3_9" 0
+  check "python3_ge_3_11" 0
 fi
 
 # 3. mitmdump in PATH

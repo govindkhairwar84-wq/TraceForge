@@ -170,24 +170,62 @@ def _calls_after_boundary(source_wal: str, fr: ForkedReplayer, raw: bytes,
     n_idx = _locate_boundary(calls, at, boundary)
     return [c for c in calls[n_idx + 1:] if not _incomplete(c)]
 
-def _atomic_create_no_overwrite(tmp: str, dst: str) -> None:
-    """Atomically create `dst` without overwriting. `os.link` fails if `dst` exists (O_EXCL-style).
+# hard-link UNSUPPORTED only -> fallback. Unknown OSError + FileExistsError fail closed.
+_UNSUPPORTED_HARDLINK_ERRNOS = frozenset(
+    n for n in (
+        getattr(os, "ENOSYS", None), getattr(os, "EOPNOTSUPP", None), getattr(os, "ENOTSUP", None),
+        getattr(os, "EPERM", None), getattr(os, "EACCES", None), getattr(os, "EXDEV", None),
+        getattr(os, "EMLINK", None),
+    ) if n is not None
+)
 
-    Failure cleanup removes ONLY `tmp` (ours), never a pre-existing `dst`. Atomic + no-clobber.
+
+def _atomic_create_no_overwrite(tmp: str, dst: str) -> None:
+    """Atomically create `dst` without overwriting. `os.link` no-clobber; FileExistsError not swallowed.
+
+    Fallback only for explicitly recognized unsupported-hard-link errors. Cleanup removes ONLY `tmp`;
+    `dst` removed only if THIS invocation created it via O_EXCL + identity re-verified. Not universal
+    filesystem atomicity / not TF-07 race-free.
     """
     try:
-        os.link(tmp, dst)            # atomic; fails FileExistsError if dst exists; no clobber
-    except (OSError, NotImplementedError):
-        # fallback: O_EXCL create + copy (still never truncate a pre-existing dst)
-        import shutil
-        fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            with os.fdopen(fd, "wb") as out, open(tmp, "rb") as inp:
-                shutil.copyfileobj(inp, out)
-        except Exception:
-            try: os.unlink(dst)
-            except OSError: pass
+            os.link(tmp, dst)            # atomic no-clobber; FileExistsError NOT swallowed
+            return
+        except FileExistsError:
             raise
+        except NotImplementedError:
+            pass                         # explicitly unsupported hard-link -> fallback
+        except OSError as e:
+            if e.errno not in _UNSUPPORTED_HARDLINK_ERRNOS:
+                raise                    # unknown OSError: fail closed
+
+        # fallback: O_EXCL create + copy (never truncate pre-existing dst)
+        import shutil
+        created_this_call = False
+        created_dev = created_ino = None
+        fd = None
+        try:
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            created_this_call = True
+            st = os.fstat(fd)
+            created_dev, created_ino = st.st_dev, st.st_ino
+            out = os.fdopen(fd, "wb"); fd = None
+            try:
+                with out, open(tmp, "rb") as inp:
+                    shutil.copyfileobj(inp, out)
+            except Exception:
+                if created_this_call:
+                    try:
+                        cur = os.lstat(dst)
+                        if cur.st_dev == created_dev and cur.st_ino == created_ino:
+                            os.unlink(dst)   # proven created by THIS invocation; no other winner replaced it
+                    except OSError:
+                        pass
+                raise
+        finally:
+            if fd is not None:
+                try: os.close(fd)
+                except OSError: pass
     finally:
-        try: os.unlink(tmp)
+        try: os.unlink(tmp)                  # own temp only; always cleanup
         except OSError: pass

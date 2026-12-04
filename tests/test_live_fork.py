@@ -127,16 +127,30 @@ class OExclHardeningTests(unittest.TestCase):
         tmp = tempfile.mkdtemp(); dst = os.path.join(tmp, "dst.wal")
         t1 = os.path.join(tmp, "t1"); t2 = os.path.join(tmp, "t2")
         open(t1, "wb").write(b"A"); open(t2, "wb").write(b"B")
-        results = []
+        results = []; barrier = threading.Barrier(2)
         def worker(t, payload):
+            barrier.wait()                              # synchronize simultaneous competing creation
             try:
                 _atomic_create_no_overwrite(t, dst); results.append("ok")
             except Exception:
                 results.append("fail")
         th = [threading.Thread(target=worker, args=(t1, b"A")), threading.Thread(target=worker, args=(t2, b"B"))]
         [x.start() for x in th]; [x.join() for x in th]
-        self.assertEqual(sorted(results), ["fail", "ok"])          # exactly one winner
-        self.assertIn(open(dst, "rb").read(), (b"A", b"B"))       # single payload, no clobber
+        self.assertEqual(sorted(results), ["fail", "ok"])          # exactly one success, one failure
+        payload = open(dst, "rb").read()
+        self.assertIn(payload, (b"A", b"B"))                      # complete winning payload, no clobber
+        self.assertNotEqual(payload, b"")
+
+    def test_failed_fallback_cannot_delete_another_writer(self) -> None:
+        from unittest import mock
+        from traceforge.live_fork import _atomic_create_no_overwrite
+        tmp = tempfile.mkdtemp(); t = os.path.join(tmp, "t"); dst = os.path.join(tmp, "dst")
+        open(t, "wb").write(b"NEW"); open(dst, "wb").write(b"OTHER-WINNER")   # another writer owns dst
+        with mock.patch.object(os, "link", side_effect=NotImplementedError("unsupported")):
+            with self.assertRaises(Exception):
+                _atomic_create_no_overwrite(t, dst)               # recognized hard-link-unsupported -> O_EXCL fallback
+        self.assertEqual(open(dst, "rb").read(), b"OTHER-WINNER")  # NOT unlinked/deleted
+        self.assertFalse(os.path.lexists(t))                       # own tmp cleaned
 
     def test_failure_cleanup_does_not_delete_preexisting(self) -> None:
         tmp = tempfile.mkdtemp(); src = os.path.join(tmp, "s.wal"); _build_source(src)
