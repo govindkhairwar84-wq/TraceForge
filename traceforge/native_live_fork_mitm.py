@@ -165,6 +165,8 @@ class NativeLiveForkAddon:
             # don't record our own synthetic boundary; don't record if nothing forwarded
             if resp is None:
                 return
+            if not getattr(resp, "_traceforge_synthetic_circuit", False):
+                _strip_spoofed_circuit_header(resp)   # upstream cannot spoof breaker header
             if _is_synthetic(resp):
                 return
             raw_req = req.content or b""
@@ -263,14 +265,42 @@ def _hdrs(h: Any) -> dict[str, str]:
 
 
 def _is_synthetic(resp: Any) -> bool:
+    """Synthetic circuit response only (marker or breaker 503 + header); upstream 200 not."""
+    if resp is None:
+        return False
+    if getattr(resp, "_traceforge_synthetic_circuit", False):
+        return True
+    if getattr(resp, "status_code", None) != 503:
+        return False
     h = getattr(resp, "headers", None)
     if not h:
         return False
     try:
-        v = h.get(SYNTHETIC_MARK)
+        items = h.items()
     except AttributeError:
-        v = None
-    return bool(v)
+        items = h
+    for k, v in items:
+        if str(k).lower() == SYNTHETIC_MARK.lower() and str(v) == "open":
+            return True
+    return False
+
+
+def _strip_spoofed_circuit_header(resp: Any) -> None:
+    """Remove `X-TraceForge-Circuit` from UPSTREAM response (not breaker-generated)."""
+    if resp is None or getattr(resp, "_traceforge_synthetic_circuit", False):
+        return
+    h = getattr(resp, "headers", None)
+    if not h:
+        return
+    for key in (SYNTHETIC_MARK, SYNTHETIC_MARK.lower()):
+        try:
+            del h[key]
+        except (KeyError, TypeError, AttributeError):
+            pass
+    try:
+        h.remove(SYNTHETIC_MARK)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        pass
 
 
 def _calls_after_boundary(raw: bytes, source: str, at: int, boundary: str) -> list[WalCall]:
