@@ -364,6 +364,8 @@ class TraceForgeRecorder:
         """Append request line immediately (request-first). Safe; never crashes the proxy."""
         try:
             req = flow.request
+            if _is_synthetic_circuit(getattr(flow, "response", None)):
+                return  # synthetic circuit response: not recorded in WAL
             url = _url(req)
             host = _host(req, url)
             if not self._host_allowed(host):
@@ -476,6 +478,9 @@ class TraceForgeRecorder:
             pending = self._pending.get(event_id)
             if pending is None:
                 return  # response without a recorded request (or unrelated/interrupted): no-op
+            if _is_synthetic_circuit(getattr(flow, "response", None)):
+                self._pending.pop(event_id, None)  # synthetic circuit 503: not recorded in WAL
+                return
             if pending.finalized:
                 self._pending.pop(event_id, None)  # streamed & already finalized in stream callable
                 return
@@ -586,3 +591,26 @@ def load(loader: Any) -> None:
 
 
 # running directly under `mitmdump -s proxy.py`, mitmproxy uses `load` + `addons`
+
+
+CIRCUIT_HEADER = "X-TraceForge-Circuit"
+
+
+def _is_synthetic_circuit(resp: Any) -> bool:
+    """True if response carries `X-TraceForge-Circuit: open` (synthetic circuit response)."""
+    if resp is None:
+        return False
+    headers = getattr(resp, "headers", None)
+    if not headers:
+        return False
+    try:
+        items = headers.items(multi=True)  # mitmproxy Headers
+    except (TypeError, AttributeError):
+        try:
+            items = headers.items()
+        except (TypeError, AttributeError):
+            items = list(headers)
+    for k, v in items:
+        if str(k).lower() == CIRCUIT_HEADER.lower() and str(v) == "open":
+            return True
+    return False
