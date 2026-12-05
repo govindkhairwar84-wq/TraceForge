@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.scripts]
+tf = "traceforge.cli:main"
+
 [project.optional-dependencies]
 # real proxy recording (component 1, live mode)
 proxy = ["mitmproxy>=10"]
