@@ -4,9 +4,14 @@ This smoke test exercises the real `mitmdump` executable against local
 dummy HTTP/HTTPS servers. It does not call an external AI API and does not
 verify provider credentials or provider-specific compatibility.
 
-GitHub Actions runs this local-dummy smoke test in its proxy job. A successful
-CI smoke therefore confirms the local proxy integration path, not a live
-external-provider session.
+## CI smoke vs manual smoke
+
+- **CI smoke (automated):** GitHub Actions runs `bash smoke.sh` in the proxy
+  job on an Ubuntu runner. It proves the local proxy integration path only; it
+  does not prove a live external-provider session.
+- **Manual smoke (human):** run the same script on your laptop, VPS or device
+  and paste the sanitized reports. This is what verifies your own installation
+  and platform.
 
 Reports are sanitized: **no request/response bodies, headers or secrets**.
 
@@ -14,6 +19,7 @@ Reports are sanitized: **no request/response bodies, headers or secrets**.
 
 1. **`./traceforge/verify_bundle.sh traceforge.tgz <sha256>`** — verify sha256 **first**; on `SHA MISMATCH, mat kholo` do **not** extract; `BUNDLE OK`.
 2. **`./traceforge/preflight.sh`** — checks only (no install, no changes); writes `preflight_report.txt`; exit non-zero on FAIL.
+   `python -m traceforge.preflight` is the cross-platform Python counterpart (non-root, Python version, mitmdump, ports, NO_PROXY).
 3. **`./smoke.sh`** — HTTP + HTTPS legs, stream + non-stream; writes sanitized `smoke_report.txt`; `SMOKE OK`; exit 0 PASS / non-zero FAIL.
 4. **paste `smoke_report.txt` and `preflight_report.txt`.**
 

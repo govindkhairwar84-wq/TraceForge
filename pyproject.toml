@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "traceforge"
 version = "0.1.0"
-description = "AI agent debugging/observability: record -> replay -> fork -> shrink -> team"
+description = "Record, replay, fork and shrink AI-agent HTTP traffic with a versioned WAL"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []

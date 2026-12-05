@@ -46,6 +46,18 @@ Known limits:
   real-directory source swaps, hard links and mount points are not fully
   eliminated (see `docs/C2-FORKING.md`).
 
+## Platforms
+
+| Platform | Status |
+|---|---|
+| Linux | Verified and covered by CI (Ubuntu; Python 3.11 and 3.13 jobs pass). Python >= 3.11. |
+| macOS | Not supported yet. The Python matrix fails: workspace paths under `/var` are rejected because `/var` is a symlink. |
+| Windows | Not supported yet. The Python matrix fails because `O_NOFOLLOW`/`O_DIRECTORY` are unavailable. File mode `0600` is also not enforced on Windows. |
+| Android / Termux | Runs on proot Debian (verified in this environment); not a claim of native Termux support. |
+
+The cross-platform matrix is an informational workflow (`continue-on-error`); a
+green matrix does not by itself claim provider compatibility.
+
 ## Quickstart: record
 
 Needs Python 3.11+ and `mitmproxy`.
@@ -126,6 +138,7 @@ python3 -m unittest discover -s tests -t .
 | `traceforge/dashboard.py` | Dashboard functionality |
 
 See [`docs/C2-FORKING.md`](docs/C2-FORKING.md) for the scope and limitations of the fork components.
+See [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for provider proxy setup and which providers remain unverified.
 
 ## Core idea
 
