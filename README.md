@@ -1,8 +1,89 @@
-# traceforge
+# TraceForge
 
-AI agent debugging/observability tool: **record → replay → fork → shrink → team**.
+Record, replay, fork and shrink the HTTP traffic of AI agents.
+TraceForge sits between your agent and an LLM/API as a mitmproxy addon,
+writes every call to an append-only `.wal` file, and can serve the exact
+recorded responses back offline.
 
-Python + mitmproxy. No roadmap doc; code skeleton + tests.
+## Read this first (safety)
+
+- **Treat every `.wal` file like a password file.** Request and response
+  bodies are recorded as plain text. Prompts, model answers and any secret
+  inside a JSON body are stored as-is. Only headers are redacted.
+- **Never commit `.wal` files.** `*.wal` is in `.gitignore`. New WAL files are
+  created with mode `0600`.
+- **Check regression exports before you commit them.** `export_regression`
+  strips request bodies by default but keeps response bodies (replay needs
+  them). It sets `possible_secret` in its meta output when it spots a likely
+  secret. A human must look before committing.
+- **Put API keys in headers only.** Headers (`Authorization`, `x-api-key`,
+  `Cookie`, ...) are redacted. Keys inside a body are not.
+
+## What is verified (and what is not)
+
+Verified:
+- Record and replay of a non-streaming call over real TLS (`example.com`),
+  including a brotli-compressed response, byte-identical on replay.
+- Record and replay of a streaming (SSE) call on a real API (NVIDIA,
+  OpenAI-style format): 4 chunks, TLS, API key not present in the WAL.
+- Unit tests and a local smoke test in CI (GitHub Actions).
+
+Not verified yet:
+- **Streaming on the Anthropic API.** Only the NVIDIA format was tested on
+  real traffic.
+- Compressed (gzip/br) streaming responses on real traffic.
+
+Known limits:
+- `token_budget` only counts calls that go through the proxy.
+- Loop detection catches exact repeats of a failing call, not semantic loops.
+- `ignore_fields` is empty by default. `model` and `messages` can never be
+  ignored.
+- Forking is `http-only`. Local tool side effects (files, shell) are not
+  captured, so duplicate side effects are not prevented.
+
+## Quickstart: record
+
+Needs Python 3.11+ and `mitmproxy`.
+
+```bash
+pip install mitmproxy
+export TRACEFORGE_WAL=run.wal
+export TRACEFORGE_ALLOWED_HOSTS=api.example.com   # only these hosts are recorded
+mitmdump -s traceforge/mitm_entry.py -p 8080 &
+```
+
+Point your client at the proxy and trust the mitmproxy CA:
+
+```bash
+curl --cacert ~/.mitmproxy/mitmproxy-ca-cert.pem \
+     -x http://127.0.0.1:8080 https://api.example.com/
+```
+
+Run `unset NO_PROXY no_proxy` first, or local hosts bypass the proxy.
+Hosts outside `TRACEFORGE_ALLOWED_HOSTS` are not recorded.
+
+## Quickstart: replay
+
+```python
+from traceforge.replay import Replayer
+
+rp = Replayer.from_wal("run.wal")
+out = rp.replay("POST", "https://api.example.com/v1/chat", body=b'{"messages":[]}')
+print(out.status, out.body_bytes())
+```
+
+- Replay is offline. No network call is made.
+- A request that was not recorded raises `ReplayMiss`.
+- `body=None` and `body=b""` are treated as the same empty body.
+
+## Run the tests
+
+```bash
+python3 -m unittest discover -s tests -t .
+./smoke.sh    # needs mitmproxy; local dummy server only, no external API
+```
+
+## Components
 
 ## Core idea
 
@@ -38,12 +119,6 @@ tests/        # unittest; runs with stdlib, no install needed
 **No "zero duplicate side-effects"** by default: proxy sees HTTP only; local shell/file tools are
 invisible; replay duplicates side effects unless workspace is restored + tools idempotent + agent
 resumes (or tool events are captured). `http-only` replay is the safe default.
-
-## Run tests (no deps)
-
-```sh
-python3 -m unittest discover -s tests -v
-```
 
 ## Use the real proxy (live recording)
 
