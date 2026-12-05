@@ -370,6 +370,37 @@ def _recover_last_seq(path: str) -> int:
     return last
 
 
+def _repair_partial_tail(path: str) -> None:
+    """Drop a crash-truncated trailing line (no final newline) before appending.
+
+    Complete records are never modified. Without this, the next append would be
+    concatenated onto the partial line and the new record would be unreadable.
+    """
+    try:
+        fh = open(path, "rb+")
+    except FileNotFoundError:
+        return
+    with fh:
+        fh.seek(0, os.SEEK_END)
+        end = fh.tell()
+        if end == 0:
+            return
+        fh.seek(end - 1)
+        if fh.read(1) == b"\n":
+            return
+        pos = end
+        while pos > 0:
+            start = max(0, pos - 65536)
+            fh.seek(start)
+            chunk = fh.read(pos - start)
+            idx = chunk.rfind(b"\n")
+            if idx != -1:
+                fh.truncate(start + idx + 1)
+                return
+            pos = start
+        fh.truncate(0)
+
+
 def _recover_last_step(path: str, run_id: str | None) -> int:
     """Highest `step` on a `request` line for `run_id`, or -1. Tolerates partial trailing line."""
     last = -1
@@ -405,6 +436,7 @@ class WalWriter:
         self.run_id = run_id or new_run_id()
         parent = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(parent, exist_ok=True)
+        _repair_partial_tail(self.path)
         self._seq = _recover_last_seq(self.path) + 1
         self._assign_step = assign_step
         self.sensitive_headers = DEFAULT_SENSITIVE_HEADERS if sensitive_headers is None else frozenset(s.lower() for s in sensitive_headers)
@@ -514,7 +546,11 @@ class WalWriter:
 # --------------------------------------------------------------------------- #
 
 def read_records(path: str | os.PathLike[str]) -> Iterator[WalRecord]:
-    """Yield validated records. Strict JSON; skips blank lines; rejects unknown version/kind/phase."""
+    """Yield validated records. Strict JSON; skips blank lines; rejects unknown version/kind/phase.
+
+    A crash-truncated trailing line (no final newline) is ignored, as documented in
+    ``docs/WAL.md``; every complete line is still strictly validated.
+    """
     path = os.fspath(path)
     with open(path, "r", encoding="utf-8") as fh:
         for lineno, line in enumerate(fh, start=1):
@@ -524,6 +560,8 @@ def read_records(path: str | os.PathLike[str]) -> Iterator[WalRecord]:
             try:
                 d = json.loads(s)
             except json.JSONDecodeError as e:
+                if not line.endswith("\n") and not fh.read().strip():
+                    return                     # partial trailing line only: ignore it
                 raise WalSchemaError(f"{path}:{lineno}: invalid JSON: {e}") from e
             yield record_from_dict(d, source=f"{path}:{lineno}")
 

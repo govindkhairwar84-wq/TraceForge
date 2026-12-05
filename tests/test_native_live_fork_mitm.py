@@ -121,6 +121,7 @@ class NativeLiveForkTests(unittest.TestCase):
         a.response(FakeFlow(L1, response=FakeResponse(200, b"x")))   # N+1
         a.response(FakeFlow(L2, response=FakeResponse(200, b"x")))   # N+2
         a.error(FakeFlow(L1, error="boom"))                          # failed/interrupted flow
+        a.response(FakeFlow(L2, response=FakeResponse(200, b"y")))    # retry after failure
         a.done()
         raw = [json.loads(l) for l in open(src_child).read().splitlines() if l.strip()]
         reqs = [r for r in raw if r["phase"] == "request"]
@@ -131,6 +132,7 @@ class NativeLiveForkTests(unittest.TestCase):
         self.assertEqual(steps[0], 1)
         self.assertEqual(steps[1], 2)            # N+1
         self.assertEqual(steps[2], 3)            # N+2
+        self.assertEqual(steps[3:], [4, 5])      # failed flow + retry keep incrementing
         # request/response pairs keep ordered seq + parent linkage
         seqs = [r["seq"] for r in raw]
         self.assertEqual(seqs, sorted(seqs))
@@ -142,6 +144,46 @@ class NativeLiveForkTests(unittest.TestCase):
         calls = pair_calls(list(read_records(src_child)))
         self.assertEqual([c.request.step for c in calls], sorted(c.request.step for c in calls))
         self.assertEqual([c.request.seq for c in calls], sorted(c.request.seq for c in calls))
+
+    def test_binary_step_n_body_preserved_in_child_wal(self) -> None:
+        import base64
+        from traceforge.wal import read_records
+        p = os.path.join(self.tmp, "bin.wal"); raw = b"\xff\x00\xfeBINARY"
+        with WalWriter(p, run_id="r") as w:
+            s = w.write_request(kind="http", method="POST", url=TRIG, body=raw, step=1)
+            w.write_response(parent_seq=s, kind="http", status=200, body=b"ok", step=1)
+        child = os.path.join(self.tmp, "bin-child.wal")
+        a = NativeLiveForkAddon(p, at=1, child_wal=child, trigger_url_substring="/trigger")
+        a.request(FakeFlow(TRIG)); a.done()
+        req = next(r for r in read_records(child) if r.phase == "request")
+        self.assertEqual(req.request.body_encoding, "base64")
+        self.assertEqual(base64.b64decode(req.request.body), raw)
+
+    def test_native_and_injected_upstream_forwarding_consistent(self) -> None:
+        from traceforge.live_fork import LiveResponse, live_fork
+        src = os.path.join(self.tmp, "cons.wal")
+        with WalWriter(src, run_id="r") as w:
+            s1 = w.write_request(kind="http", method="POST", url=TRIG, body=b"b1", step=1)
+            w.write_response(parent_seq=s1, kind="http", status=200, body=b"r1", step=1)
+            s2 = w.write_request(kind="http", method="POST", url=L1, body=b"b2", step=2)
+            w.write_response(parent_seq=s2, kind="http", status=200, body=b"r2", step=2)
+            s3 = w.write_request(kind="http", method="POST", url=L2, body=b"b3", step=3)
+            w.write_response(parent_seq=s3, kind="http", status=200, body=b"r3", step=3)
+        seen: list[tuple[str, str, bytes]] = []
+        def upstream(method, url, headers, body):
+            seen.append((method, url, body))
+            return LiveResponse(200, {}, b"ok")
+        live_fork(src, at=1, upstream=upstream, child_wal=os.path.join(self.tmp, "live.wal"))
+        a = NativeLiveForkAddon(src, at=1, child_wal=os.path.join(self.tmp, "native.wal"),
+                                trigger_url_substring="/trigger")
+        f1 = FakeFlow(TRIG); a.request(f1)
+        native_seen = [(f1.request.method, f1.request.url, f1.request.content)]
+        f2 = FakeFlow(L2, response=FakeResponse(200, b"x"))
+        f2.request.method = "POST"; f2.request.content = b"b3"
+        a.request(f2)
+        native_seen.append((f2.request.method, f2.request.url, f2.request.content))
+        a.response(f2); a.done()
+        self.assertEqual(seen, native_seen)      # same N+1.. requests on both forwarding paths
 
 
 if __name__ == "__main__":

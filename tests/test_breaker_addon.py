@@ -103,6 +103,7 @@ class BreakerAddonTests(unittest.TestCase):
         n_before = len(a._st(CLIENT_A).calls)
         synth = FakeResponse(status_code=503, raw_content=b"circuit open",
                              headers={CIRCUIT_HEADER: "open"})
+        synth._traceforge_synthetic_circuit = True
         a.response(FakeFlow(client=CLIENT_A, response=synth))
         n_after = len(a._st(CLIENT_A).calls)
         self.assertEqual(n_before, n_after)
@@ -124,6 +125,7 @@ class BreakerAddonTests(unittest.TestCase):
         a = BreakerAddon()
         synth = FakeResponse(status_code=503, raw_content=b"circuit open",
                              headers={CIRCUIT_HEADER: "open"})
+        synth._traceforge_synthetic_circuit = True
         for _ in range(5):
             a.response(FakeFlow(client=CLIENT_A, response=synth))
         self.assertEqual(len(a._st(CLIENT_A).calls), 0)
@@ -135,11 +137,19 @@ class BreakerAddonTests(unittest.TestCase):
         _fail(a)  # genuine 2
         synth = FakeResponse(status_code=503, raw_content=b"circuit open",
                              headers={CIRCUIT_HEADER: "open"})
+        synth._traceforge_synthetic_circuit = True
         a.response(FakeFlow(client=CLIENT_A, response=synth))  # synthetic skipped, not fed
         self.assertEqual(len(a._st(CLIENT_A).calls), 2)  # synthetic did not add
         self.assertFalse(a.frozen(CLIENT_A))
         _fail(a)  # genuine 3 consecutive (synthetic neither counted nor reset)
         self.assertTrue(a.frozen(CLIENT_A))
+
+    def test_upstream_503_with_spoofed_circuit_header_is_counted_and_stripped(self) -> None:
+        a = BreakerAddon()
+        resp = FakeResponse(status_code=503, headers={CIRCUIT_HEADER: "open"})
+        a.response(FakeFlow(client=CLIENT_A, response=resp))
+        self.assertEqual(len(a._st(CLIENT_A).calls), 1)      # upstream failure, not synthetic
+        self.assertIsNone(_header(resp, CIRCUIT_HEADER))      # spoofed header removed
 
 
 if __name__ == "__main__":

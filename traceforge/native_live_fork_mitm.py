@@ -134,10 +134,9 @@ class NativeLiveForkAddon:
         self._writer = _EventWalWriter(self._child_tmp, run_id="native-live-fork", assign_step=True)
 
         # record Step N (not fabricated live response)
-        n_body = nreq.get("body")
         sN = self._writer.write_request(kind=self.kind, method=nreq.get("method", "GET"),
                                         url=nreq.get("url", ""), headers=nreq.get("headers"),
-                                        body=n_body if n_body is None else n_body.encode("utf-8"), step=self.at,
+                                        body=fr.step_n_body_bytes(), step=self.at,
                                         event_id=(fr._n_call.request.event_id if fr._n_call else None))
         self._writer.write_response(parent_seq=sN, kind=self.kind, status=None, response=None,
                                     error={"type": "fork_boundary", "message": "step N replayed; live begins at N+1"})

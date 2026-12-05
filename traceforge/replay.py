@@ -98,11 +98,14 @@ def _is_incomplete_response(rec: WalResponseRecord) -> bool:
     """A recorded response that must NOT be replayed.
 
     Recorded **errors** (``response=null`` + ``error``) are replayable; but **incomplete streams**
-    are not: ``body_complete is False`` or ``truncated is True``.
+    are not: ``body_complete is False`` or ``truncated is True``. A response line with neither a
+    response nor an error is incomplete too (nothing to replay).
     """
     if rec.body_complete is False:
         return True
     if rec.truncated is True:
+        return True
+    if rec.response is None and rec.error is None:
         return True
     return False
 
@@ -266,14 +269,7 @@ class Replayer:
 
     def keys(self) -> list[str]:
         """All replayable match keys, in recorded (seq) order of first occurrence."""
-        seen: list[str] = []
-        for call in self._calls:
-            if call.response is None:
-                continue
-            k = _recorded_key(call)
-            if k not in seen:
-                seen.append(k)
-        return seen
+        return list(self._by_key)
 
     def total_recorded(self) -> int:
         return sum(len(v) for v in self._by_key.values())

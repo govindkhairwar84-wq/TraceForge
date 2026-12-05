@@ -439,6 +439,7 @@ class TraceForgeRecorder:
         pending.finalized = True  # set before write; later response/error no-op
         if resp is None:
             resp = pending.resp_ref
+        _strip_circuit_header(resp)
         body = pending.buffered_bytes()
         duration_ms = (time.monotonic() - pending.started_monotonic) * 1000.0
         extra: dict[str, Any] = {
@@ -491,6 +492,7 @@ class TraceForgeRecorder:
             # ---- non-streaming (unchanged) ----
             self._pending.pop(event_id, None)
             resp = getattr(flow, "response", None)
+            _strip_circuit_header(resp)
             duration_ms = (time.monotonic() - pending.started_monotonic) * 1000.0
             if resp is None:
                 self.wal.write_response(
@@ -597,25 +599,26 @@ CIRCUIT_HEADER = "X-TraceForge-Circuit"
 
 
 def _is_synthetic_circuit(resp: Any) -> bool:
-    """True if synthetic circuit response (marker or 503 + `X-TraceForge-Circuit: open`). Upstream 200 not."""
-    if resp is None:
-        return False
-    if getattr(resp, "_traceforge_synthetic_circuit", False):
-        return True
-    status = getattr(resp, "status_code", None)
-    if status != 503:
-        return False
+    """True only for a circuit response created by this process (in-process marker).
+
+    503 + ``X-TraceForge-Circuit`` alone is NOT trusted: upstream can spoof it.
+    """
+    return resp is not None and bool(getattr(resp, "_traceforge_synthetic_circuit", False))
+
+
+def _strip_circuit_header(resp: Any) -> None:
+    """Remove `X-TraceForge-Circuit` from an upstream response (never from our synthetic)."""
+    if resp is None or getattr(resp, "_traceforge_synthetic_circuit", False):
+        return
     headers = getattr(resp, "headers", None)
     if not headers:
-        return False
-    try:
-        items = headers.items(multi=True)  # mitmproxy Headers
-    except (TypeError, AttributeError):
+        return
+    for key in (CIRCUIT_HEADER, CIRCUIT_HEADER.lower()):
         try:
-            items = headers.items()
-        except (TypeError, AttributeError):
-            items = list(headers)
-    for k, v in items:
-        if str(k).lower() == CIRCUIT_HEADER.lower() and str(v) == "open":
-            return True
-    return False
+            del headers[key]
+        except (KeyError, TypeError, AttributeError):
+            pass
+    try:
+        headers.remove(CIRCUIT_HEADER)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        pass

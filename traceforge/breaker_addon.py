@@ -79,18 +79,13 @@ def _hdrs(h: Any) -> dict[str, str]:
 
 
 def _is_synthetic(flow_response: Any) -> bool:
+    """True only for a response created by this addon (in-process marker).
+
+    Status 503 + header alone is NOT trusted: an upstream response can spoof it.
+    """
     if flow_response is None:
         return False
-    if getattr(flow_response, "_traceforge_synthetic_circuit", False):
-        return True
-    status = getattr(flow_response, "status_code", None)
-    if status != SYNTHETIC_STATUS:
-        return False                      # upstream 200 + spoofed header is NOT synthetic
-    headers = _hdrs(getattr(flow_response, "headers", None))
-    for k, v in headers.items():
-        if k.lower() == CIRCUIT_HEADER.lower() and v == "open":
-            return True
-    return False
+    return bool(getattr(flow_response, "_traceforge_synthetic_circuit", False))
 
 
 def _make_synthetic() -> Any:

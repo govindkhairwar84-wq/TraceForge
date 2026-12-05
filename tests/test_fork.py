@@ -61,6 +61,19 @@ class ForkTests(unittest.TestCase):
         self.assertEqual(req["url"], URL + "/EDITED")  # edited N live
         self.assertEqual(req["method"], "POST")
 
+    def test_step_n_body_bytes_preserves_binary_encoding_and_edits(self) -> None:
+        p = os.path.join(self._tmp.name, "bin.wal")
+        raw = b"\xff\x00\xfeBINARY"
+        w = _EventWalWriter(p, run_id="r")
+        s = w.write_request(kind="http", method="POST", url=URL, body=raw)
+        w.write_response(parent_seq=s, kind="http", status=200, body=b"ok")
+        w.close()
+        fr = fork(p, at=1)
+        self.assertEqual(fr.step_n_request()["body_encoding"], "base64")
+        self.assertEqual(fr.step_n_body_bytes(), raw)          # not base64 text re-encoded
+        self.assertEqual(fork(p, at=1, edit={"body": b"EDITED"}).step_n_body_bytes(), b"EDITED")
+        self.assertEqual(fork(p, at=1, edit={"body": "EDITED"}).step_n_body_bytes(), b"EDITED")
+
     def test_recorded_error_prefix_connection_reset(self) -> None:
         p = os.path.join(self._tmp.name, "err.wal")
         w = _EventWalWriter(p, run_id="r", assign_step=True)

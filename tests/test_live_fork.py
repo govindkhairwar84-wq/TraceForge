@@ -86,6 +86,19 @@ class LiveForkTests(unittest.TestCase):
         self.assertEqual(calls, [URL3])
         self.assertEqual(res.forked_from["step"], 2)
 
+    def test_binary_step_n_body_preserved_in_child_wal(self) -> None:
+        import base64
+        from traceforge.wal import read_records
+        p = os.path.join(self.tmp, "bin.wal"); raw = b"\xff\x00\xfeBINARY"
+        with WalWriter(p, run_id="r") as w:
+            s = w.write_request(kind="http", method="POST", url=URL1, body=raw, step=1)
+            w.write_response(parent_seq=s, kind="http", status=200, body=b"ok", step=1)
+        child = os.path.join(self.tmp, "bin-child.wal")
+        live_fork(p, at=1, upstream=lambda *a: LiveResponse(200, {}, b"live"), child_wal=child)
+        req = next(r for r in read_records(child) if r.phase == "request")
+        self.assertEqual(req.request.body_encoding, "base64")
+        self.assertEqual(base64.b64decode(req.request.body), raw)
+
     def test_failure_recovery_original_unchanged_child_removed(self) -> None:
         child = os.path.join(self.tmp, "fail.wal")
         def boom(method, url, headers, body):

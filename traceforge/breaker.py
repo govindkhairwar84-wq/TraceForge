@@ -76,14 +76,15 @@ def _usage_objects(data: Any) -> list[dict]:
 def _usage_from_json(data: Any) -> int | None:
     """OpenAI `usage.total_tokens` or Anthropic `input_tokens + output_tokens` (incl. nested `message.usage`)."""
     usages = _usage_objects(data)
-    if not usages:
-        return None
-    u = usages[0]
-    if isinstance(u.get("total_tokens"), int):
-        return u["total_tokens"]
-    inp = u.get("input_tokens"); out = u.get("output_tokens")
-    if isinstance(inp, int) or isinstance(out, int):
-        return (inp if isinstance(inp, int) else 0) + (out if isinstance(out, int) else 0)
+    for u in usages:
+        total = u.get("total_tokens")
+        if isinstance(total, int) and not isinstance(total, bool):
+            return total
+        inp = u.get("input_tokens"); out = u.get("output_tokens")
+        has_in = isinstance(inp, int) and not isinstance(inp, bool)
+        has_out = isinstance(out, int) and not isinstance(out, bool)
+        if has_in or has_out:
+            return (inp if has_in else 0) + (out if has_out else 0)
     return None
 
 

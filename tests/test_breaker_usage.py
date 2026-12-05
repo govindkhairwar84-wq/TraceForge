@@ -26,6 +26,11 @@ class BreakerUsageTests(unittest.TestCase):
         body = json.dumps({"content": [], "usage": {"input_tokens": 11, "output_tokens": 7}})
         self.assertEqual(_tokens(_call(body)), 18)
 
+    def test_nested_message_usage_when_top_level_usage_empty(self) -> None:
+        body = json.dumps({"type": "message_start", "usage": {},
+                           "message": {"usage": {"input_tokens": 11, "output_tokens": 7}}})
+        self.assertEqual(_tokens(_call(body)), 18)
+
     def test_sse_last_usage_chunk(self) -> None:
         sse = ('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
                'data: {"choices":[],"usage":{"total_tokens":99}}\n\n'

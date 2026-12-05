@@ -6,11 +6,13 @@
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import shutil
 import stat
 import tempfile
+import uuid
 from dataclasses import dataclass
 
 
@@ -50,6 +52,21 @@ class WorkspaceSnapshot:
 
 
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+_OPEN_DIR_FD = os.open in os.supports_dir_fd
+# Python 3.11 omits os.lstat from supports_dir_fd even though lstat(dir_fd=...) works
+# (it is os.stat with follow_symlinks=False), so accept os.stat's capability too.
+_LSTAT_DIR_FD = os.lstat in os.supports_dir_fd or os.stat in os.supports_dir_fd
+_RENAME_DIR_FD = os.rename in os.supports_dir_fd
+
+
+def _require_dir_fd_caps() -> None:
+    """Fail closed unless no-follow descriptor-relative directory traversal is available."""
+    if not _O_NOFOLLOW or not _O_DIRECTORY:
+        raise UnsafePath("platform lacks O_NOFOLLOW/O_DIRECTORY; refusing unsafe traversal")
+    if not _OPEN_DIR_FD:
+        raise UnsafePath("platform lacks dir_fd-safe open; refusing unsafe traversal")
 
 
 def _scan_tree(root: str) -> list[tuple[str, str, bool]]:
@@ -86,9 +103,19 @@ def _scan_tree(root: str) -> list[tuple[str, str, bool]]:
     return out
 
 
-def _safe_remove_created(path: str) -> None:
-    """Remove a path created by this invocation; never follow symlinks; never raise."""
+def _safe_remove_created(path: str, expected: os.stat_result | None = None) -> None:
+    """Remove a path created by this invocation; never follow symlinks; never raise.
+
+    If `expected` is given, remove only when `lstat(path)` still identifies the same
+    inode. A path swapped by another process is left untouched.
+    """
     try:
+        if expected is not None:
+            try:
+                if not os.path.samestat(os.lstat(path), expected):
+                    return
+            except OSError:
+                return
         if os.path.islink(path):
             os.unlink(path)
         elif os.path.isdir(path):
@@ -103,18 +130,64 @@ def _st_sig(st: os.stat_result) -> tuple[int, int, int, int, int, int]:
     return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
-def _read_regular(full: str) -> bytes:
-    """Read a regular file `O_NOFOLLOW`; pinned parent `dir_fd`; identity/metadata re-checked around read.
+def _open_dir_pinned(path: str) -> int:
+    """Open directory `path` by walking from `/` with `dir_fd` + `O_NOFOLLOW|O_DIRECTORY` per component.
 
-    Rejects symlink / non-regular / directory replacement; `os.path.samestat` + size/mtime/ctime/ino re-check
-    reduces in-place-mutation TOCTOU. NOT a proof against adversarial races (see `_safe_copy_tree` hash checks).
-    Never reads a symlink target.
+    Every component is resolved relative to an already-open fd, so a component replaced by a
+    symlink after it was opened cannot redirect the walk. Returns the pinned directory fd.
+    Callers must have checked the platform capabilities (`_read_regular`).
+    """
+    path = os.path.abspath(path)
+    _require_dir_fd_caps()
+    cur = os.open(os.sep, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC)
+    try:
+        rel = os.path.normpath(os.path.relpath(path, os.sep))
+        parts = [] if rel in (".", "") else rel.split(os.sep)
+        for comp in parts:
+            if comp in ("", ".", ".."):
+                raise UnsafePath(f"unsafe path component {comp!r} in {path}")
+            try:
+                nxt = os.open(
+                    comp,
+                    os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC,
+                    dir_fd=cur,
+                )
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise UnsafePath(f"symlink/non-directory in path: {path}") from exc
+                raise
+            os.close(cur)
+            cur = nxt
+        return cur
+    except BaseException:
+        try:
+            os.close(cur)
+        except OSError:
+            pass
+        raise
+
+
+def _open_parent_dir_pinned(full: str) -> int:
+    """Open `dirname(full)` with no symlink following on any component."""
+    return _open_dir_pinned(os.path.dirname(os.path.abspath(full)) or os.sep)
+
+
+def _read_regular(full: str) -> bytes:
+    """Read a regular file `O_NOFOLLOW`; parent pinned by descriptor-relative traversal from `/`.
+
+    Every directory component is opened with `dir_fd` + `O_NOFOLLOW|O_DIRECTORY`, so an
+    intermediate directory swapped for a symlink cannot redirect the read. The file is then
+    opened `O_NOFOLLOW` and verified with `fstat`; identity/metadata are re-checked around the
+    read (double read + content compare). Rejects symlink / non-regular / directory replacement.
+    Fails closed when the platform lacks the required primitives. Never reads a symlink target.
     """
     full = os.path.abspath(full)
-    parent = os.path.dirname(full) or os.sep
     name = os.path.basename(full)
-    _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
-    dir_fd = os.open(parent, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
+    # FAIL CLOSED: full descriptor-relative no-follow traversal requires these primitives.
+    _require_dir_fd_caps()
+    if not _LSTAT_DIR_FD:
+        raise UnsafePath("platform lacks dir_fd-safe lstat; refusing unsafe traversal")
+    dir_fd = _open_parent_dir_pinned(full)
     try:
         lst_before = os.lstat(name, dir_fd=dir_fd)
         if stat.S_ISLNK(lst_before.st_mode) or not stat.S_ISREG(lst_before.st_mode):
@@ -160,51 +233,146 @@ def _read_regular(full: str) -> bytes:
         os.close(dir_fd)
 
 
-def _safe_copy_tree(src: str, dst: str) -> None:
-    """Copy tree with NO symlink following/creating; `O_NOFOLLOW`; re-scan; preserve dirs/perms.
+def _open_rel_dir(root_fd: int, rel: str) -> int:
+    """Open directory `rel` under `root_fd`, rejecting symlinks at every component."""
+    fd = os.dup(root_fd)
+    try:
+        for comp in [p for p in rel.split(os.sep) if p]:
+            if comp in (".", ".."):
+                raise UnsafePath(f"unsafe relative component {comp!r}")
+            try:
+                nxt = os.open(comp, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise UnsafePath(f"symlink/non-directory in destination path: {rel}") from exc
+                raise
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
 
-    If anything fails after `dst` is created, remove **only `dst` created by THIS invocation**
-    (never a pre-existing destination; `exist_ok=False`; no symlink follow). Original exception
-    is re-raised. Partial-copy is not left behind.
+
+def _ensure_rel_dir(root_fd: int, rel: str) -> None:
+    """Create `rel` under `root_fd`; every component must be a real directory (no symlinks)."""
+    rel = os.path.normpath(rel)
+    if rel in (".", ""):
+        return
+    fd = os.dup(root_fd)
+    try:
+        for comp in rel.split(os.sep):
+            if comp in ("", ".", ".."):
+                raise UnsafePath(f"unsafe relative component {comp!r}")
+            try:
+                os.mkdir(comp, dir_fd=fd)
+            except FileExistsError:
+                pass
+            try:
+                nxt = os.open(comp, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise UnsafePath(f"symlink/non-directory in destination path: {rel}") from exc
+                raise
+            os.close(fd)
+            fd = nxt
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _safe_copy_tree(src: str, dst: str) -> os.stat_result:
+    """Copy tree with NO symlink following/creating; pinned destination; re-scan; preserve dirs/perms.
+
+    Source reads use `_read_regular` (descriptor-relative from `/`). Destination directories and
+    files are created relative to a pinned destination fd with `O_NOFOLLOW`/`O_EXCL`, so swapping
+    a destination component for a symlink cannot redirect writes. On failure remove only the
+    destination created by THIS invocation, and only if the path still identifies that inode.
+    A pre-existing destination is never deleted; the original exception is re-raised.
+    Returns the created destination's `stat_result` so callers can do identity-checked cleanup.
     """
     src = os.path.abspath(src)
     src_sha_before = tree_sha256(src)                      # TF-07: verify source unchanged across copy
     entries = _scan_tree(src)                              # validate source (no symlinks/unsupported)
     created_dest = False
+    dst_fd: int | None = None
+    parent_fd: int | None = None
+    dst_stat: os.stat_result | None = None
     try:
-        os.makedirs(dst, exist_ok=False)                   # pre-existing dst -> error; not touched
+        parent = os.path.dirname(dst) or os.sep
+        os.makedirs(parent, exist_ok=True)
+        parent_fd = _open_dir_pinned(parent)
+        dst_name = os.path.basename(dst)
+        if not dst_name:
+            raise UnsafePath(f"invalid destination: {dst!r}")
+        os.mkdir(dst_name, dir_fd=parent_fd)               # pre-existing dst -> FileExistsError; not touched
         created_dest = True
-        # create directories first (incl. empty)
+        dst_fd = os.open(dst_name, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC, dir_fd=parent_fd)
+        dst_stat = os.fstat(dst_fd)
+        # create directories first (incl. empty), pinned component by component
         for rel, full, is_dir in sorted(entries, key=lambda t: (t[0].count(os.sep), t[0])):
             if is_dir:
-                os.makedirs(os.path.join(dst, rel), exist_ok=True)
+                _ensure_rel_dir(dst_fd, rel)
         # copy regular files with O_NOFOLLOW; re-check not symlink
         for rel, full, is_dir in entries:
             if is_dir:
                 continue
             if os.path.islink(full):                       # introduced after scan?
                 raise UnsafePath(f"symlink introduced before copy: {full}")
-            data = _read_regular(full)                     # O_NOFOLLOW + fstat
-            target = os.path.join(dst, rel)
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, "wb") as out:
-                out.write(data)
+            data = _read_regular(full)                     # O_NOFOLLOW + pinned traversal + fstat
+            parent_rel, name = os.path.split(rel)
+            pfd = _open_rel_dir(dst_fd, parent_rel)
             try:
-                shutil.copystat(full, target, follow_symlinks=False)
-            except OSError:
-                pass
-        # TF-07: detect concurrent source mutation / inconsistent copy (not full openat race-freedom).
+                fd = os.open(
+                    name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_CLOEXEC,
+                    0o600,
+                    dir_fd=pfd,
+                )
+                try:
+                    out = open(fd, "wb")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with out:
+                    out.write(data)
+                    out.flush()
+                    try:                                  # metadata via fd, not target path
+                        st_src = os.stat(full, follow_symlinks=False)
+                        os.fchmod(out.fileno(), stat.S_IMODE(st_src.st_mode))
+                        os.utime(out.fileno(), ns=(st_src.st_atime_ns, st_src.st_mtime_ns))
+                    except OSError:
+                        pass
+            finally:
+                os.close(pfd)
+        # TF-07: detect concurrent source mutation / inconsistent copy.
         if tree_sha256(src) != src_sha_before:
             raise UnsafePath("source changed during copy")
         # re-scan output: no symlinks/unsupported introduced + copied tree hash matches source
-        if _scan_tree(dst) is None:
-            pass
+        _scan_tree(dst)
         if tree_sha256(dst) != src_sha_before:
             raise UnsafePath("copied tree hash mismatch")
     except Exception:
         if created_dest:
-            _safe_remove_created(dst)                      # only cleanup what we created
+            _safe_remove_created(dst, expected=dst_stat)   # only cleanup what we created
         raise
+    finally:
+        if dst_fd is not None:
+            try:
+                os.close(dst_fd)
+            except OSError:
+                pass
+        if parent_fd is not None:
+            try:
+                os.close(parent_fd)
+            except OSError:
+                pass
+    return dst_stat
 
 
 def _tree_files(root: str) -> list[tuple[str, str]]:
@@ -246,13 +414,13 @@ def snapshot_workspace(src: str, dest: str) -> WorkspaceSnapshot:
         raise UnsafePath(f"dest already exists; not recursively deleting/replacing: {dest}")
     _scan_tree(src)                                # reject symlinks in source BEFORE touching dest
     sha = tree_sha256(src)
-    _safe_copy_tree(src, dest)                     # no symlink follow/create; O_NOFOLLOW; re-scan
+    dest_stat = _safe_copy_tree(src, dest)          # no symlink follow/create; O_NOFOLLOW; re-scan
     try:
         copied = tree_sha256(dest)
         if copied != sha:                          # verify copied snapshot hash == source hash
             raise UnsafePath(f"snapshot hash mismatch: {sha} != {copied}")
     except Exception:
-        _safe_remove_created(dest)                 # remove only partial dest created by this invocation
+        _safe_remove_created(dest, expected=dest_stat)  # remove only partial dest created by this invocation
         raise                                      # source unchanged; existing dest not touched
     return WorkspaceSnapshot(source=src, dest=dest, tree_sha256=sha)
 
@@ -275,8 +443,9 @@ def restore_snapshot(snapshot: WorkspaceSnapshot | str, target: str) -> str:
         raise UnsafePath(f"snapshot dir not found: {snap_dir}")
     _scan_tree(snap_dir)                           # reject symlinks in snapshot BEFORE touching target
     _validate_restore_target(target, snap_dir)
+    expected = tree_sha256(snap_dir)                # hash verified snapshot, not a post-rename path
     _atomic_replace_dir(snap_dir, target)
-    return tree_sha256(target)
+    return expected
 
 
 def _validate_restore_target(target: str, snap_dir: str) -> None:
@@ -296,29 +465,74 @@ def _validate_restore_target(target: str, snap_dir: str) -> None:
         raise UnsafePath(f"restore target overlaps snapshot: {target} <-> {snap_dir}")
 
 
+def _lexists_at(dir_fd: int, name: str) -> bool:
+    """`lexists(name)` relative to a pinned directory fd; unknown errors count as existing."""
+    try:
+        os.lstat(name, dir_fd=dir_fd)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def _atomic_replace_dir(src: str, dst: str) -> None:
-    """Copy `src` to temp, atomic rename into `dst`, backup existing `dst`, rollback on failure. No blind rmtree."""
+    """Copy `src` to temp, atomic rename into `dst`, backup existing `dst`, rollback on failure.
+
+    The final rename and rollback are descriptor-relative against a pinned parent directory
+    (requires `os.rename` dir_fd support; fails closed otherwise). Temporary and backup
+    directories are removed only when their path still identifies the inode we created.
+    No blind rmtree.
+    """
     parent = os.path.dirname(dst) or os.sep
     os.makedirs(parent, exist_ok=True)
+    if not _RENAME_DIR_FD:
+        raise UnsafePath("platform lacks dir_fd-safe rename; refusing unsafe restore")
+    parent_fd = _open_dir_pinned(parent)
     tmp = tempfile.mkdtemp(prefix=".restore-tmp-", dir=parent)
+    tmp_stat = os.lstat(tmp)
     payload = os.path.join(tmp, "payload")
-    backup = None
+    dst_name = os.path.basename(dst)
+    backup_name: str | None = None
+    backup_path: str | None = None
+    backup_stat: os.stat_result | None = None
+    target_moved = False
+    tmp_fd: int | None = None
     try:
         _safe_copy_tree(src, payload)            # payload tmp; _safe_copy_tree cleans payload on copy failure
-        if os.path.lexists(dst):
-            backup = tempfile.mkdtemp(prefix=".restore-bak-", dir=parent)
-            os.rmdir(backup)                      # need non-existent path for rename
-            os.rename(dst, backup)                # move existing aside, don't delete
-        os.rename(payload, dst)                   # atomic within same filesystem
-    except Exception:
-        # payload-to-target rename failure etc.: original target intact + rollback; re-raise
-        if backup is not None and not os.path.lexists(dst) and os.path.lexists(backup):
+        tmp_fd = _open_dir_pinned(tmp)
+        if _lexists_at(parent_fd, dst_name):
+            backup_name = ".restore-bak-" + uuid.uuid4().hex
+            backup_path = os.path.join(parent, backup_name)
+            os.mkdir(backup_name, dir_fd=parent_fd)
+            backup_stat = os.lstat(backup_name, dir_fd=parent_fd)
             try:
-                os.rename(backup, dst)           # rollback
+                os.rename(dst_name, backup_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+            except BaseException:
+                _safe_remove_created(backup_path, expected=backup_stat)
+                backup_name = backup_path = None
+                backup_stat = None
+                raise
+            target_moved = True                  # move existing aside, don't delete
+        os.rename("payload", dst_name, src_dir_fd=tmp_fd, dst_dir_fd=parent_fd)  # atomic, pinned
+    except Exception:
+        # payload-to-target rename failure etc.: rollback against the pinned parent; re-raise
+        if target_moved and backup_name is not None and not _lexists_at(parent_fd, dst_name):
+            try:
+                os.rename(backup_name, dst_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
             except OSError:
                 pass
         raise
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)   # always clean temp payload/tmp; no symlink follow
-    if backup is not None and os.path.lexists(backup):
-        shutil.rmtree(backup, ignore_errors=True)  # remove moved-aside old target after success
+        if tmp_fd is not None:
+            try:
+                os.close(tmp_fd)
+            except OSError:
+                pass
+        try:
+            os.close(parent_fd)
+        except OSError:
+            pass
+        _safe_remove_created(tmp, expected=tmp_stat)   # always clean temp; identity-verified
+    if backup_path is not None:
+        _safe_remove_created(backup_path, expected=backup_stat)  # old target after success

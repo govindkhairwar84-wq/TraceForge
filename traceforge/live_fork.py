@@ -110,7 +110,7 @@ def live_fork(
             # step N (edited request, kept separate; recorded prefix already validated by ForkedReplayer)
             nreq = fr.step_n_request()
             sN = w.write_request(kind=kind, method=nreq.get("method", "GET"), url=nreq.get("url", ""),
-                                 headers=nreq.get("headers"), body=nreq.get("body"), step=at)
+                                 headers=nreq.get("headers"), body=fr.step_n_body_bytes(), step=at)
             # step N itself is replayed, not live-forwarded; mark with no fabricated response line here
             w.write_response(parent_seq=sN, kind=kind, status=None, response=None,
                              error={"type": "fork_boundary", "message": "step N replayed; live begins at N+1"})

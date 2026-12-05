@@ -223,6 +223,28 @@ class ForkedReplayer:
         merged = {**base, **(self.edit or {})}
         return merged
 
+    def step_n_body_bytes(self) -> bytes | None:
+        """Raw Step-N request body bytes, preserving recorded `body_encoding`.
+
+        An edited body is used as-is: bytes stay bytes; str is UTF-8 unless the edit
+        explicitly supplies ``body_encoding="base64"``.
+        """
+        edit = self.edit or {}
+        if "body" in edit:
+            body = edit["body"]
+            if body is None:
+                return None
+            if isinstance(body, (bytes, bytearray, memoryview)):
+                return bytes(body)
+            if edit.get("body_encoding") == "base64":
+                import base64
+                return base64.b64decode(str(body))
+            return str(body).encode("utf-8")
+        if self._n_call is None:
+            return None
+        r = self._n_call.request.request
+        return _raw_body(r.body, r.body_encoding)
+
     @property
     def prefix_len(self) -> int:
         return len(self._ordered)

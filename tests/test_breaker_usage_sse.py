@@ -40,6 +40,16 @@ class SSEUsageMergeTests(unittest.TestCase):
                'data: [DONE]\n\n')
         self.assertEqual(_tokens(_call(sse)), 7)   # 3 + 4; bad line skipped; no exception
 
+    def test_empty_top_level_usage_then_nested_message_usage(self) -> None:
+        sse = 'data: {"usage":{},"message":{"usage":{"input_tokens":10,"output_tokens":5}}}\n\n'
+        self.assertEqual(_tokens(_call(sse)), 15)
+
+    def test_duplicate_usage_events_do_not_double_count(self) -> None:
+        sse = ('data: {"usage":{"input_tokens":10,"output_tokens":1}}\n\n'
+               'data: {"usage":{"output_tokens":5}}\n\n'
+               'data: {"usage":{"output_tokens":3}}\n\n')   # lower duplicate must not reduce
+        self.assertEqual(_tokens(_call(sse)), 15)
+
 
 if __name__ == "__main__":
     unittest.main()

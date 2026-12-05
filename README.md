@@ -40,6 +40,11 @@ Known limits:
   ignored.
 - Forking is `http-only`. Local tool side effects (files, shell) are not
   captured, so duplicate side effects are not prevented.
+- Workspace snapshot/restore rejects symlinks and pins source traversal,
+  destination writes and restore renames with `dir_fd` + `O_NOFOLLOW` where the
+  platform supports it. It is not a sandbox: same-owner mutation races,
+  real-directory source swaps, hard links and mount points are not fully
+  eliminated (see `docs/C2-FORKING.md`).
 
 ## Quickstart: record
 
@@ -61,6 +66,26 @@ curl --cacert ~/.mitmproxy/mitmproxy-ca-cert.pem \
 
 Run `unset NO_PROXY no_proxy` first, or local hosts bypass the proxy.
 Hosts outside `TRACEFORGE_ALLOWED_HOSTS` are not recorded.
+
+### Configuration (live recording)
+
+`traceforge/proxy.py` reads these environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `TRACEFORGE_WAL` | output WAL path (default `traceforge.wal`) |
+| `TRACEFORGE_RUN_ID` | run id (default: random) |
+| `TRACEFORGE_ALLOWED_HOSTS` | comma-separated hosts; nothing else is recorded |
+| `TRACEFORGE_ALLOW_ALL_HOSTS` | `1/true/yes/on` records every host |
+| `TRACEFORGE_KIND` | force `llm`, `tool` or `http` classification |
+| `TRACEFORGE_REDACTED_VALUE` | replacement text for sensitive headers |
+
+TraceForge does not need or store provider API keys. Put your provider key in
+the client's normal request header (for example `Authorization` or
+`x-api-key`); the recorder redacts sensitive headers. Keys embedded in request
+bodies are **not** redacted. Provider compatibility is claimed only where a
+real-traffic test exists (see above); adding a provider does not require a
+TraceForge code change if it speaks ordinary HTTP.
 
 ## Quickstart: replay
 
@@ -147,7 +172,7 @@ Core WAL reads and offline replay do not need API keys. Sensitive request and
 response headers are redacted, but bodies are **not** automatically redacted.
 Never put secrets in request bodies or commit `.wal` files (`*.wal` is ignored).
 Run `bash smoke.sh` in a supported non-root environment with mitmdump and
-OpenSSL available.
+OpenSSL available; install the `openssl` system package (and `openssl` command in PATH).
 
 ## Use WAL programmatically
 

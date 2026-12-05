@@ -98,6 +98,7 @@ class ReplayIncompleteTests(unittest.TestCase):
         ])
         rp = Replayer.from_wal(p)
         self.assertEqual(rp.total_recorded(), 0, "incomplete stream not indexed for replay")
+        self.assertEqual(rp.keys(), [], "incomplete stream not advertised as replayable")
         self.assertEqual(len(rp.incomplete_calls()), 1, "incomplete surfaced, not silently served")
         with self.assertRaises(ReplayMiss):
             rp.replay("POST", URL, body=BODY)
@@ -123,6 +124,14 @@ class ReplayIncompleteTests(unittest.TestCase):
         out = rp.replay("POST", URL, body=BODY)
         self.assertEqual(out.body, "abc")
         self.assertEqual(len(rp.incomplete_calls()), 0)
+
+    def test_response_null_without_error_is_not_served(self) -> None:
+        p = self.write([request_line(0), response_line(1, 0, inner=None, error=None)])
+        rp = Replayer.from_wal(p)
+        self.assertEqual(rp.total_recorded(), 0)
+        self.assertEqual(len(rp.incomplete_calls()), 1)
+        with self.assertRaises(ReplayMiss):
+            rp.replay("POST", URL, body=BODY)
 
     def test_streaming_fields_retained_by_wal_and_replay(self) -> None:
         p = self.write([

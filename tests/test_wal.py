@@ -121,6 +121,34 @@ class RequestFirstResponseLaterTests(TmpCase):
             seq = w.write_request(kind="http", method="GET", url="https://z")
         self.assertEqual(seq, 1)  # partial line ignored for seq recovery
 
+    def test_append_after_partial_trailing_line_is_readable(self) -> None:
+        with WalWriter(self.path, run_id="r") as w:
+            w.write_request(kind="http", method="GET", url="https://x")
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write('{"v":1,"seq":99,"phase":"req')  # crash mid-write, no newline
+        with WalWriter(self.path, run_id="r") as w:
+            seq = w.write_request(kind="http", method="GET", url="https://z")
+        self.assertEqual(seq, 1)
+        calls = load_calls(self.path)                 # the appended record must be readable
+        self.assertEqual([c.request.seq for c in calls], [0, 1])
+        self.assertEqual([c.request.request.url for c in calls], ["https://x", "https://z"])
+
+    def test_reader_ignores_partial_trailing_line(self) -> None:
+        with WalWriter(self.path, run_id="r") as w:
+            w.write_request(kind="http", method="GET", url="https://x")
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write('{"v":1,"seq":99')               # crash mid-write, no newline
+        recs = list(read_records(self.path))
+        self.assertEqual([r.seq for r in recs], [0])
+
+    def test_reader_still_rejects_complete_corrupt_line(self) -> None:
+        with WalWriter(self.path, run_id="r") as w:
+            w.write_request(kind="http", method="GET", url="https://x")
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write("not-json\n")                    # complete corrupt line: not tolerated
+        with self.assertRaises(WalSchemaError):
+            list(read_records(self.path))
+
 
 class PairingTests(TmpCase):
     def test_pair_calls_request_first(self) -> None:

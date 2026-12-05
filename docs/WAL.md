@@ -12,7 +12,7 @@ circuit breaker, ddmin shrinker, CI export). Keep it **language-agnostic** and *
 - **Response-later**: the `response` line is appended *after* the call completes, linked to its
   request by `parent_seq`. A request may have **no** response line (crash, pending, or error-only).
 - **Durability**: each line ends with `\n`; writer does `flush()` + `os.fsync()` after every line.
-- **Crash tolerance**: a partially written trailing line may be ignored by readers; earlier lines stay valid.
+- **Crash tolerance**: a partially written trailing line may be ignored by readers; earlier lines stay valid. On reopen, the writer truncates an incomplete trailing line (one without a final newline) before appending; complete records are never modified.
 - **Ordering**: `seq` is a monotonic integer starting at `0`, assigned by the writer. `response.seq > response.parent_seq`.
 - **Blank lines**: readers skip empty lines.
 - **Versioning**: every line carries `"v": 1`. Readers reject unknown versions. New fields are added

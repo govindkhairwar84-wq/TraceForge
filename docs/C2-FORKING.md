@@ -136,6 +136,85 @@ Consequently:
   agent-environment time travel unless the relevant tool and workspace
   behavior is captured and verified.
 
+## Workspace snapshot/restore security (TF-07)
+
+The workspace code is a safety boundary, not a sandbox. It is designed for the
+case where directory entries (names) can be changed by another process while a
+snapshot or restore is running.
+
+**Threat model.** An attacker can rename or replace a directory component of a
+workspace path with a symlink (or a different real directory) between the
+initial scan and the later read, copy or restore. Without protection, opening
+`root/sub/final/f` would follow a swapped `sub` symlink and read
+`outside/final/f`. The attacker is assumed to control directory entries in or
+above the workspace; kernel or root-level attacks are out of scope.
+
+**Directory traversal guarantees.** On a supported platform:
+
+- Every directory component of the source path is opened from `/` using
+  `dir_fd` + `O_NOFOLLOW|O_DIRECTORY`, so each component is pinned to an
+  already-open descriptor. A component swapped for a symlink later cannot
+  redirect the walk.
+- The final file is opened with `O_NOFOLLOW`, verified with `fstat` as a
+  regular file, and checked with `os.path.samestat` against the preceding
+  `lstat`. The file is read twice and its size/mtime/ctime/inode are re-checked
+  around both reads. A symlink target is never read.
+- `_scan_tree` rejects symlinks, special files and unsupported objects; the
+  copy verifies the source tree hash before/after and the copied tree hash.
+- Destination directories and files are created relative to a pinned
+  destination fd with `O_NOFOLLOW`/`O_EXCL`; a destination component swapped for
+  a symlink cannot redirect writes.
+- A failed snapshot removes only the destination directory created by that
+  invocation, and only while the path still identifies the same inode. A
+  pre-existing or swapped-in destination is never recursively deleted.
+- Restore copies to a temporary payload and moves an existing target to a
+  backup. Final rename and rollback use `os.rename` with `src_dir_fd`/
+  `dst_dir_fd` against a pinned parent; a parent-path swap cannot redirect them.
+- The code fails closed (`UnsafePath`) when the platform lacks `O_NOFOLLOW`,
+  `O_DIRECTORY`, or `dir_fd` support for `open`/`lstat`/`rename`.
+
+**Hard-link policy.** Hard links are treated as ordinary regular files. Their
+content is read and copied as independent files; link identity is not
+preserved. An outside inode hard-linked into the tree is considered in-scope
+workspace content, because external linkage cannot be determined from the path.
+Snapshot/restore never writes through a source inode, and backup deletion only
+unlinks names, so other links to an outside inode keep its content.
+
+**Mount-point policy.** Mount points are traversed as ordinary directories.
+TraceForge does not claim mount containment: a same-device bind mount is
+indistinguishable from a normal directory, and mount privileges imply a
+privileged attacker outside the threat model. A real bind-mount regression test
+runs where the platform permits it and is skipped otherwise.
+
+**Platform limitations.** The strong traversal guarantee requires a
+POSIX-like platform with descriptor-relative `open`/`lstat`/`rename` (Linux and
+other Unix systems). It does not use `openat2`/`RESOLVE_BENEATH`,
+mount-namespace containment, mandatory locks, or directory `fsync`.
+
+**Same-owner mutation model.** An unprivileged process cannot set `ctime`, and
+any write changes it, so an attempt to restore size/mtime after modifying
+content is still caught by the `ctime_ns` re-check at the next comparison. This
+reduces the window but is not a proof: a coordinated attacker can stop before
+the final check, and there is no mandatory lock or immutable-file guarantee.
+The double read plus source-tree before/after hash detects inconsistency, not
+every possible interleaving.
+
+**Remaining known risks.** This is not a proof of full race-freedom:
+
+- The same-owner in-place mutation window described above is reduced, not
+  eliminated.
+- A directory component replaced by a different *real* directory (rename, not
+  a symlink) is not blocked by `O_NOFOLLOW`. The source hash before/after copy
+  detects the inconsistency and removes the partial destination, but outside
+  content may be read (and temporarily copied) before that check.
+- Mount points and bind mounts are traversed if the attacker has mount
+  privileges.
+- Temporary and backup name cleanup is identity-verified but path-based. If a
+  parent is swapped, TraceForge deliberately leaves its own temporary/backup
+  tree behind rather than risk deleting unrelated data.
+- The initial tree scan is path-based; discovery races fail through hash
+  mismatch rather than by proving a stable source tree.
+
 ## Related references
 
 - [`../README.md`](../README.md) — installation, verified scope and safety.
