@@ -1,7 +1,14 @@
-# SMOKE_RUN — C1 live smoke (not executed in CI here)
+# SMOKE_RUN — mitmproxy smoke test
 
-C1 is **not** done offline. Run on a real **mitmproxy** environment. **No bodies, no headers, no secrets in reports.**
-Local dummy server only; no external API calls.
+This smoke test exercises the real `mitmdump` executable against local
+dummy HTTP/HTTPS servers. It does not call an external AI API and does not
+verify provider credentials or provider-specific compatibility.
+
+GitHub Actions runs this local-dummy smoke test in its proxy job. A successful
+CI smoke therefore confirms the local proxy integration path, not a live
+external-provider session.
+
+Reports are sanitized: **no request/response bodies, headers or secrets**.
 
 ## Order
 
@@ -52,7 +59,7 @@ unset NO_PROXY no_proxy
 
 ## Reports (sanitized; safe to share)
 
-- `preflight_report.txt`: `not_root`, `python3_ge_3_9`, `mitmdump_in_path`, `ports_free`,
+- `preflight_report.txt`: `not_root`, `python3_ge_3_11`, `mitmdump_in_path`, `ports_free`,
   `no_proxy_unset`, `mitmproxy_dir_writable` PASS/FAIL; **no hostname, no username**.
 - `smoke_report.txt`: `mitmdump --version`, `python3 --version`, `uname -a`, `http_leg`, `https_leg`,
   `smoke_check`, `overall`, `first_fail_line`, streaming `chunks`/`body_complete`/`end_chunk_seen`/

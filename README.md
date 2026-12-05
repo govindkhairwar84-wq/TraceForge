@@ -85,57 +85,69 @@ python3 -m unittest discover -s tests -t .
 
 ## Components
 
+| Component | Responsibility |
+|---|---|
+| `traceforge/wal.py` | Versioned JSONL WAL schema, writer, reader and request/response pairing |
+| `traceforge/mitm_entry.py` | Runtime entry point for loading the mitmproxy addon |
+| `traceforge/proxy.py` | Proxy addon and WAL recording support |
+| `traceforge/replay.py` | Offline request matching and replay |
+| `traceforge/fork.py` | Offline prefix replay and fork boundary handling (C2.2) |
+| `traceforge/forked_from.py` | Parent-WAL provenance metadata |
+| `traceforge/live_fork.py` | Injected-upstream live fork integration (C2.5) |
+| `traceforge/native_live_fork_mitm.py` | Native mitmproxy live-fork forwarding (C2.6) |
+| `traceforge/workspace.py` | Workspace snapshot and restore support |
+| `traceforge/loop_detect.py`, `breaker.py` | Loop detection and circuit-breaker functionality |
+| `traceforge/ddmin.py`, `shrink.py` | Delta-debugging and trace shrinking |
+| `traceforge/dashboard.py` | Dashboard functionality |
+
+See [`docs/C2-FORKING.md`](docs/C2-FORKING.md) for the scope and limitations of the fork components.
+
 ## Core idea
 
 Everything is built on a **versioned, append-only JSON Lines WAL** (`.wal`).
-See [`docs/WAL.md`](docs/WAL.md) — the schema spec is the first artifact.
+See [`docs/WAL.md`](docs/WAL.md) for the schema specification.
 
-- **request-first**: the `request` line is appended *before* the call is sent (write-ahead)
-- **response-later**: the `response` line is appended afterwards, linked by `parent_seq`
-- each line is self-contained JSON, `v: 1`, `flush` + `fsync` per line
+- **Request first:** the `request` line is appended before the call is sent.
+- **Response later:** the `response` line is appended afterwards and linked by `parent_seq`.
+- Each line is self-contained JSON (`v: 1`); writes are flushed and fsynced.
 
-## Layout
+## Validation and implementation scope
 
-```
-traceforge/
-  wal.py      # schema + append-only writer + reader + request/response pairing
-  replay.py   # offline replay matching (component 1, replay half)
-  proxy.py    # mitmproxy addon skeleton (component 1, record half, live mode)
-docs/WAL.md   # WAL schema spec (versioned)
-tests/        # unittest; runs with stdlib, no install needed
-```
-
-## Component 1 order
-
-1. WAL schema (`docs/WAL.md`, `traceforge/wal.py`) ← **start here**
-2. proxy **record** mode (`traceforge/proxy.py`)
-3. **replay** mode (`traceforge/replay.py`)
-4. time-travel forking (`fork.py`, C2.1–C2.4, **C2.5 `live_fork`**, **C2.6 `native_live_fork_mitm`**; see `docs/C2-FORKING.md`; C1 gate first)
-5. loop / token-burn circuit breaker
-6. ddmin shrinker + CI export
-7. team dashboard
-
-**Scope honesty:** C1 is **not** "done" until `smoke.sh` passes on real `mitmdump` (`SMOKE OK`).
-**No "zero duplicate side-effects"** by default: proxy sees HTTP only; local shell/file tools are
-invisible; replay duplicates side effects unless workspace is restored + tools idempotent + agent
-resumes (or tool events are captured). `http-only` replay is the safe default.
+- GitHub Actions runs the unit-test suite and `smoke.sh`.
+- The CI smoke uses the actual `mitmdump` executable with local dummy servers.
+  It does **not** call an external AI provider or validate external API credentials.
+- Separately verified real-traffic cases are listed above under
+  **What is verified (and what is not)**. Do not interpret the local CI smoke
+  as proof of broader provider compatibility.
+- C2 includes distinct offline and live-fork components. Their presence does
+  not mean every possible fork mode or side-effect guarantee is implemented.
 
 ## Use the real proxy (live recording)
 
-Ubuntu/Debian **non-root** recommended (`preflight.sh` requires `not_root`). Python **>=3.11**.
+Ubuntu/Debian **non-root** is recommended (`preflight.sh` requires `not_root`).
+Python **>=3.11** is required.
 
 ```sh
-# core only:
+# Core package
 pip install -e .
-# live mitmproxy recording (mitmproxy>=10; also needs openssl + Bash for smoke.sh):
+
+# Live mitmproxy recording
 pip install -e '.[proxy]'
 
-# use mitm_entry.py (NOT traceforge/proxy.py): it adds repo root to sys.path + no relative-import issue
+# Use mitm_entry.py as the mitmdump entry point
 TRACEFORGE_WAL=run.wal mitmdump -s traceforge/mitm_entry.py
-# then point your agent at the proxy and trust the mitmproxy CA (~/.mitmproxy/mitmproxy-ca-cert.pem)
 ```
 
-Core replay/WAL reads no API keys, but **sensitive request/response headers are redacted; bodies are NOT automatically redacted** (`X-TraceForge-Circuit` etc.; never put secrets in bodies). Never commit `.wal` (`*.wal` ignored); run `bash smoke.sh` (non-root + mitmdump + openssl).
+Point your agent at the proxy and trust the mitmproxy CA
+(`~/.mitmproxy/mitmproxy-ca-cert.pem`). `mitm_entry.py` is the runtime
+entry point; `traceforge/proxy.py` is an implementation module, not the
+script path to pass to `mitmdump`.
+
+Core WAL reads and offline replay do not need API keys. Sensitive request and
+response headers are redacted, but bodies are **not** automatically redacted.
+Never put secrets in request bodies or commit `.wal` files (`*.wal` is ignored).
+Run `bash smoke.sh` in a supported non-root environment with mitmdump and
+OpenSSL available.
 
 ## Use WAL programmatically
 
