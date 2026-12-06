@@ -10,6 +10,7 @@ from traceforge.wal import (
     REQUEST_PHASE,
     RESPONSE_PHASE,
     WAL_VERSION,
+    WalResponse,
     WalSchemaError,
     WalWriter,
     encode_body,
@@ -102,6 +103,46 @@ class RequestFirstResponseLaterTests(TmpCase):
         self.assertIsNone(resp["response"])
         self.assertEqual(resp["error"], {"type": "timeout", "message": "read timed out"})
 
+    def test_writer_rejects_schema_invalid_step_status_duration(self) -> None:
+        with WalWriter(self.path, run_id="r") as w:
+            with self.assertRaises(WalSchemaError):
+                w.write_request(kind="http", method="GET", url="https://x", step=True)  # bool is not a step
+            seq = w.write_request(kind="http", method="GET", url="https://x")
+            with self.assertRaises(WalSchemaError):
+                w.write_response(parent_seq=seq, kind="http", status="200")             # not an int
+            with self.assertRaises(WalSchemaError):
+                w.write_response(parent_seq=seq, kind="http", duration_ms=True)         # bool is not a duration
+            with self.assertRaises(WalSchemaError):
+                w.write_response(parent_seq=seq, kind="http", response=WalResponse(body_encoding="rot13"))
+            w.write_response(parent_seq=seq, kind="http", status=200, duration_ms=1.5, step=0)
+
+    def test_response_seq_must_be_greater_than_parent_seq(self) -> None:
+        with WalWriter(self.path, run_id="r") as w:
+            seq = w.write_request(kind="http", method="GET", url="https://x")
+            with self.assertRaises(WalSchemaError):
+                w.write_response(parent_seq=seq + 1, kind="http", status=200)  # not an earlier request
+            w.write_response(parent_seq=seq, kind="http", status=200)
+
+    def test_reader_rejects_response_seq_not_after_parent(self) -> None:
+        with WalWriter(self.path, run_id="r") as w:
+            w.write_request(kind="http", method="GET", url="https://x")
+        line = {"v": 1, "seq": 0, "ts": "t", "run_id": "r", "kind": "http",
+                "phase": "response", "parent_seq": 0, "response": None,
+                "duration_ms": None, "error": None, "step": None}
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line) + "\n")
+        with self.assertRaises(WalSchemaError):
+            list(read_records(self.path))
+
+    def test_explicit_response_object_headers_are_redacted(self) -> None:
+        with WalWriter(self.path, run_id="r", sensitive_headers={"authorization"}) as w:
+            seq = w.write_request(kind="http", method="GET", url="https://x")
+            w.write_response(parent_seq=seq, kind="http",
+                             response=WalResponse(status=200, headers={"authorization": "secret-token"}, body="ok"))
+        resp = self.lines()[1]["response"]
+        self.assertEqual(resp["headers"]["authorization"], "[REDACTED]")
+        self.assertNotIn("secret-token", json.dumps(self.lines()))
+
     def test_append_only_recovers_seq_on_reopen(self) -> None:
         with WalWriter(self.path, run_id="r") as w:
             w.write_request(kind="http", method="GET", url="https://x")
@@ -132,6 +173,20 @@ class RequestFirstResponseLaterTests(TmpCase):
         calls = load_calls(self.path)                 # the appended record must be readable
         self.assertEqual([c.request.seq for c in calls], [0, 1])
         self.assertEqual([c.request.request.url for c in calls], ["https://x", "https://z"])
+
+    def test_reopen_preserves_complete_record_missing_final_newline(self) -> None:
+        with WalWriter(self.path, run_id="r") as w:
+            w.write_request(kind="http", method="GET", url="https://x")
+        with open(self.path, "rb") as fh:
+            data = fh.read()
+        self.assertTrue(data.endswith(b"\n"))
+        with open(self.path, "wb") as fh:
+            fh.write(data[:-1])                       # complete JSON record, newline lost
+        with WalWriter(self.path, run_id="r2") as w:
+            seq = w.write_request(kind="http", method="GET", url="https://y")
+        self.assertEqual(seq, 1)                     # first record preserved and counted
+        calls = load_calls(self.path)
+        self.assertEqual([c.request.request.url for c in calls], ["https://x", "https://y"])
 
     def test_reader_ignores_partial_trailing_line(self) -> None:
         with WalWriter(self.path, run_id="r") as w:
@@ -174,6 +229,13 @@ class PairingTests(TmpCase):
         calls = load_calls(self.path)
         self.assertEqual(len(calls), 1)
         self.assertIsNone(calls[0].response)
+
+    def test_response_must_match_request_kind_and_run(self) -> None:
+        with WalWriter(self.path, run_id="r") as w:
+            seq = w.write_request(kind="http", method="GET", url="https://x")
+            w.write_response(parent_seq=seq, kind="llm", status=200)   # wrong kind
+        with self.assertRaises(WalSchemaError):
+            load_calls(self.path)
 
     def test_orphan_response_raises(self) -> None:
         line = {"v": 1, "seq": 0, "ts": "t", "run_id": "r", "kind": "http",

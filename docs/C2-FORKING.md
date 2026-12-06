@@ -83,7 +83,10 @@ correlates events. Do not treat `step` as a substitute for request matching.
 `traceforge/live_fork.py` provides a live-fork integration with an injected
 upstream callable. Its documented scope includes the explicit fork boundary,
 workspace snapshot restoration, child-WAL recording and preservation of the
-source WAL.
+source WAL. Boundary replay is validated before the workspace is restored, and
+each live request is written to the child WAL before the upstream call
+(request-first). The child WAL is published with no-overwrite semantics; the
+sidecar is written only after the child exists.
 
 This is an injected-upstream interface. It should not be described as proof
 of successful traffic to a real external AI provider.
@@ -96,12 +99,16 @@ upstream callable.
 
 Its module contract describes:
 
-- Replaying the recorded prefix and restoring the selected workspace state.
+- Replaying the recorded prefix, validating the post-boundary calls, and then
+  restoring the selected workspace state.
 - Rewriting the request for the native forwarding boundary where applicable.
-- Recording the actual forwarded response or an honest error in the child WAL.
-- Writing the child WAL atomically using a temporary file and replacement.
+- Writing each live request to the child WAL before native forwarding, then
+  recording the actual forwarded response or an honest error (request-first).
+- Writing the child WAL atomically with no-overwrite semantics (an existing
+  child is preserved), using a temporary file.
 - Leaving the source WAL unchanged and cleaning up a partial temporary file
-  on failure.
+  on failure. A fork-setup failure kills that flow instead of silently
+  forwarding it unrecorded.
 
 The repository contains a mitmdump integration test using a local fake HTTP
 upstream. That is a local integration test, not an external-provider test.
@@ -167,9 +174,13 @@ above the workspace; kernel or root-level attacks are out of scope.
 - A failed snapshot removes only the destination directory created by that
   invocation, and only while the path still identifies the same inode. A
   pre-existing or swapped-in destination is never recursively deleted.
-- Restore copies to a temporary payload and moves an existing target to a
-  backup. Final rename and rollback use `os.rename` with `src_dir_fd`/
-  `dst_dir_fd` against a pinned parent; a parent-path swap cannot redirect them.
+- Restore copies to a temporary payload, re-hashes that payload and compares it
+  with the verified snapshot hash before any rename, then moves an existing
+  target to a backup. Final rename and rollback use `os.rename` with
+  `src_dir_fd`/`dst_dir_fd` against a pinned parent; a parent-path swap cannot
+  redirect them.
+- File modes and directory modes are applied through descriptors
+  (`fchmod`), not through a re-opened target path.
 - The code fails closed (`UnsafePath`) when the platform lacks `O_NOFOLLOW`,
   `O_DIRECTORY`, or `dir_fd` support for `open`/`lstat`/`rename`.
 
@@ -214,6 +225,9 @@ every possible interleaving.
   tree behind rather than risk deleting unrelated data.
 - The initial tree scan is path-based; discovery races fail through hash
   mismatch rather than by proving a stable source tree.
+- Restore's payload re-hash closes the window between snapshot verification and
+  copy, but it is not a post-rename guarantee: mutations after the final rename
+  or adversarial writes that preserve all checked metadata are not eliminated.
 
 ## Related references
 

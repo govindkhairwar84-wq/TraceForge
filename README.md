@@ -42,9 +42,11 @@ Known limits:
   captured, so duplicate side effects are not prevented.
 - Workspace snapshot/restore rejects symlinks and pins source traversal,
   destination writes and restore renames with `dir_fd` + `O_NOFOLLOW` where the
-  platform supports it. It is not a sandbox: same-owner mutation races,
-  real-directory source swaps, hard links and mount points are not fully
-  eliminated (see `docs/C2-FORKING.md`).
+  platform supports it. Restore re-checks the copied payload hash against the
+  verified snapshot before renaming, and preserves file and directory modes.
+  It is not a sandbox: same-owner mutation races, real-directory source swaps,
+  hard links and mount points are not fully eliminated (see
+  `docs/C2-FORKING.md`).
 
 ## Platforms
 

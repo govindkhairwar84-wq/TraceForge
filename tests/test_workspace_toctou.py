@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 from unittest import mock
@@ -147,6 +148,21 @@ class TOCTOURegressionTests(unittest.TestCase):
         # snapshot source untouched
         self.assertEqual(_read(os.path.join(snap, "f")), b"snap")
 
+    def test_restore_rejects_payload_changed_between_hash_and_copy(self) -> None:
+        tmp = self._tmp(); src, _ = _src(tmp, content=b"SNAP"); snap = os.path.join(tmp, "snap")
+        snapshot_workspace(src, snap)
+        target = os.path.join(tmp, "target"); os.makedirs(target); _write(os.path.join(target, "keep"), b"KEEP")
+        real = ws._safe_copy_tree
+        def tampering(src_arg, dst_arg):
+            st = real(src_arg, dst_arg)
+            _write(os.path.join(dst_arg, "f"), b"TAMPERED")   # snapshot changed after expected hash
+            return st
+        with mock.patch.object(ws, "_safe_copy_tree", tampering):
+            with self.assertRaises(UnsafePath):
+                restore_snapshot(snap, target)
+        self.assertEqual(_read(os.path.join(target, "keep")), b"KEEP")   # no rename happened
+        self.assertEqual(_read(os.path.join(snap, "f")), b"SNAP")        # snapshot source intact
+
     def test_existing_destination_preserved_on_failure(self) -> None:
         tmp = self._tmp(); src, _ = _src(tmp); snap = os.path.join(tmp, "snap")
         snapshot_workspace(src, snap)
@@ -223,6 +239,10 @@ class TOCTOURegressionTests(unittest.TestCase):
         tmp = self._tmp()
         src = os.path.join(tmp, "src")
         os.makedirs(os.path.join(src, "a", "b", "c")); os.makedirs(os.path.join(src, "a", "empty"))
+        os.makedirs(os.path.join(src, "a", "readonly"))
+        os.chmod(os.path.join(src, "a", "empty"), 0o700)
+        _write(os.path.join(src, "a", "readonly", "inside"), b"RO")
+        os.chmod(os.path.join(src, "a", "readonly"), 0o500)   # must not block copying its child
         _write(os.path.join(src, "a", "b", "c", "f"), b"NESTED")
         _write(os.path.join(src, "top"), b"TOP")
         dst = os.path.join(tmp, "snap")
@@ -230,9 +250,15 @@ class TOCTOURegressionTests(unittest.TestCase):
         self.assertEqual(snap.tree_sha256, ws.tree_sha256(src))
         self.assertEqual(_read(os.path.join(dst, "a", "b", "c", "f")), b"NESTED")
         self.assertTrue(os.path.isdir(os.path.join(dst, "a", "empty")))
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(dst, "a", "empty")).st_mode), 0o700)
+        self.assertEqual(_read(os.path.join(dst, "a", "readonly", "inside")), b"RO")
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(dst, "a", "readonly")).st_mode), 0o500)
         target = os.path.join(tmp, "restored")
         self.assertEqual(restore_snapshot(snap, target), snap.tree_sha256)
         self.assertEqual(_read(os.path.join(target, "a", "b", "c", "f")), b"NESTED")
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(target, "a", "empty")).st_mode), 0o700)
+        self.assertEqual(_read(os.path.join(target, "a", "readonly", "inside")), b"RO")
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(target, "a", "readonly")).st_mode), 0o500)
 
 
     def test_real_directory_replacement_detected_and_partial_dest_cleaned(self) -> None:

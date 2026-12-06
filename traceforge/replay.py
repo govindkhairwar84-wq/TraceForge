@@ -282,7 +282,7 @@ class Replayer:
         return sum(self.remaining(k) for k in self._by_key)
 
     def incomplete_calls(self) -> list[WalCall]:
-        """Recorded requests with no response line (not replayable; never silently dropped)."""
+        """Recorded calls that cannot be replayed: no response line, or an incomplete/truncated stream."""
         return list(self._incomplete)
 
     def reset(self, key: str | None = None) -> None:

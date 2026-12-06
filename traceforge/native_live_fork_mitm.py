@@ -25,6 +25,7 @@ from .fork import (
     _raw_body,
 )
 from .forked_from import add_forked_from_in_band
+from .live_fork import _atomic_create_no_overwrite
 from .proxy import _EventWalWriter, _event_id
 from .wal import WalCall, WalWriter, _norm_headers
 from .workspace import WorkspaceSnapshot, restore_snapshot
@@ -83,6 +84,7 @@ class NativeLiveForkAddon:
         self._started = False
         self._child_tmp: str | None = None
         self._writer: WalWriter | None = None
+        self._pending: dict[str, int] = {}          # event_id -> request seq (request-first)
         self._original_bytes: bytes | None = None
         self._original_sha256: str | None = None
         self._forked_from: dict[str, Any] | None = None
@@ -97,6 +99,7 @@ class NativeLiveForkAddon:
                 if self.trigger_url_substring is not None and self.trigger_url_substring not in url:
                     return
                 self._begin(flow)              # replay prefix + restore + scaffold; leave flow.response unset
+            self._record_request(flow)         # request-first, before mitmproxy forwards it
         except ConnectionReset:
             self._fail_cleanup()
             _kill_flow(flow)                   # prevent native forwarding; no fake success
@@ -104,6 +107,23 @@ class NativeLiveForkAddon:
         except Exception as e:
             self.errors.append(("request", repr(e)))
             self._fail_cleanup()
+            _kill_flow(flow)                   # fork setup failed: do not silently forward unrecorded
+
+    def _record_request(self, flow: Any) -> None:
+        """Write the live request line before forwarding; pair it later in response/error."""
+        if self._writer is None:
+            return
+        resp = getattr(flow, "response", None)
+        if resp is not None and getattr(resp, "_traceforge_synthetic_circuit", False):
+            return                              # breaker synthetic response: not recorded
+        eid = _event_id(flow)
+        if eid in self._pending:
+            return                              # already written for this flow
+        req = flow.request
+        seq = self._writer.write_request(kind=self.kind, method=req.method, url=req.url,
+                                         headers=_norm_headers(_hdrs(req.headers)),
+                                         body=req.content or b"", event_id=eid)
+        self._pending[eid] = seq
 
     def _begin(self, flow: Any) -> None:
         # read ORIGINAL once; never modify; verify sha
@@ -122,7 +142,10 @@ class NativeLiveForkAddon:
         self._forked_from = fr.forked_from.to_dict()
         nreq = fr.step_n_request()
 
-        # restore workspace snapshot BEFORE live execution
+        # validate the post-boundary calls BEFORE mutating the workspace or creating a child
+        live_after = _calls_after_boundary(self._original_bytes, self.source_wal, self.at, self.boundary)
+
+        # restore workspace snapshot after validation, BEFORE live execution
         if self.restore_workspace and self.workspace_snapshot is not None and self.workspace_target is not None:
             self.workspace_restored = restore_snapshot(self.workspace_snapshot, self.workspace_target)
 
@@ -145,14 +168,12 @@ class NativeLiveForkAddon:
         # WalWriter `_assign_step` explicit step does not advance its counter, so seed it past N.
         self._writer._step = self.at + 1
 
-        self._started = True
-
         # rewrite current flow to first recorded N+1; let MITMPROXY natively forward (no injected upstream)
-        live_after = _calls_after_boundary(self._original_bytes, self.source_wal, self.at, self.boundary)
         if live_after:
             m, u, h, b = _req_view(live_after[0])
             _apply_request(flow, m, u, h, b)
         # flow.response intentionally left UNSET -> native server-side forwarding
+        self._started = True
 
     # -- record ACTUAL forwarded responses --
     def response(self, flow: Any) -> None:
@@ -160,18 +181,17 @@ class NativeLiveForkAddon:
             return
         try:
             resp = getattr(flow, "response", None)
-            req = flow.request
-            # don't record our own synthetic boundary; don't record if nothing forwarded
             if resp is None:
                 return
             if not getattr(resp, "_traceforge_synthetic_circuit", False):
                 _strip_spoofed_circuit_header(resp)   # upstream cannot spoof breaker header
-            if _is_synthetic(resp):
-                return
-            raw_req = req.content or b""
             ev = _event_id(flow)
-            s = self._writer.write_request(kind=self.kind, method=req.method, url=req.url,
-                                           headers=_norm_headers(_hdrs(req.headers)), body=raw_req, event_id=ev)
+            if _is_synthetic(resp):
+                self._pending.pop(ev, None)           # synthetic response is not recorded
+                return
+            s = self._pending.pop(ev, None)
+            if s is None:
+                return                               # no request-first record for this flow
             raw_resp = resp.content or b""
             self._writer.write_response(parent_seq=s, kind=self.kind, status=resp.status_code,
                                         headers=_norm_headers(_hdrs(resp.headers)), body=raw_resp, event_id=ev)
@@ -182,10 +202,11 @@ class NativeLiveForkAddon:
         if not self._started or self._writer is None:
             return
         try:
-            req = flow.request
-            s = self._writer.write_request(kind=self.kind, method=req.method, url=req.url,
-                                           headers=_norm_headers(_hdrs(req.headers)), body=req.content or b"")
-            self._writer.write_response(parent_seq=s, kind=self.kind, response=None,
+            ev = _event_id(flow)
+            s = self._pending.pop(ev, None)
+            if s is None:
+                return
+            self._writer.write_response(parent_seq=s, kind=self.kind, response=None, event_id=ev,
                                         error={"type": "proxy_error", "message": str(getattr(flow, "error", ""))[:200] or "proxy error"})
         except Exception as e:
             self.errors.append(("error", repr(e)))
@@ -199,7 +220,7 @@ class NativeLiveForkAddon:
             if self._child_tmp and self._started:
                 tmp = self._child_tmp
                 add_forked_from_in_band(tmp, self._forked_from or {}, original_wal=self.source_wal)
-                os.replace(tmp, self.child_wal)         # atomic child; original untouched
+                _atomic_create_no_overwrite(tmp, self.child_wal)  # no overwrite; original untouched
                 self._child_tmp = None
             self._verify_original()
         except Exception as e:
@@ -226,6 +247,8 @@ class NativeLiveForkAddon:
         except OSError:
             pass
         self._child_tmp = None
+        self._pending.clear()
+        self._started = False
 
     @property
     def original_sha256(self) -> str | None:

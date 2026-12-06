@@ -196,7 +196,7 @@ def _read_regular(full: str) -> bytes:
         lst_before = os.lstat(name, dir_fd=dir_fd)
         if stat.S_ISLNK(lst_before.st_mode) or not stat.S_ISREG(lst_before.st_mode):
             raise UnsafePath(f"not a regular file / symlink: {full}")
-        fd = os.open(name, os.O_RDONLY | _O_NOFOLLOW, dir_fd=dir_fd)
+        fd = os.open(name, os.O_RDONLY | _O_NOFOLLOW | _O_CLOEXEC, dir_fd=dir_fd)
         try:
             st1 = os.fstat(fd)
             if not stat.S_ISREG(st1.st_mode):
@@ -320,9 +320,14 @@ def _safe_copy_tree(src: str, dst: str) -> os.stat_result:
         dst_fd = os.open(dst_name, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC, dir_fd=parent_fd)
         dst_stat = os.fstat(dst_fd)
         # create directories first (incl. empty), pinned component by component
+        dir_modes: list[tuple[str, int]] = []
         for rel, full, is_dir in sorted(entries, key=lambda t: (t[0].count(os.sep), t[0])):
             if is_dir:
+                st_dir = os.stat(full, follow_symlinks=False)
+                if not stat.S_ISDIR(st_dir.st_mode):
+                    raise UnsafePath(f"source directory changed during copy: {full}")
                 _ensure_rel_dir(dst_fd, rel)
+                dir_modes.append((rel, stat.S_IMODE(st_dir.st_mode)))
         # copy regular files with O_NOFOLLOW; re-check not symlink
         for rel, full, is_dir in entries:
             if is_dir:
@@ -355,6 +360,14 @@ def _safe_copy_tree(src: str, dst: str) -> os.stat_result:
                         pass
             finally:
                 os.close(pfd)
+        # Apply directory modes AFTER all files exist (deepest first), so a read-only
+        # source directory does not block writing its own children.
+        for rel, mode in sorted(dir_modes, key=lambda t: t[0].count(os.sep), reverse=True):
+            dfd = _open_rel_dir(dst_fd, rel)
+            try:
+                os.fchmod(dfd, mode)
+            finally:
+                os.close(dfd)
         # TF-07: detect concurrent source mutation / inconsistent copy.
         if tree_sha256(src) != src_sha_before:
             raise UnsafePath("source changed during copy")
@@ -449,7 +462,7 @@ def restore_snapshot(snapshot: WorkspaceSnapshot | str, target: str) -> str:
     _scan_tree(snap_dir)                           # reject symlinks in snapshot BEFORE touching target
     _validate_restore_target(target, snap_dir)
     expected = tree_sha256(snap_dir)                # hash verified snapshot, not a post-rename path
-    _atomic_replace_dir(snap_dir, target)
+    _atomic_replace_dir(snap_dir, target, expected_sha256=expected)
     return expected
 
 
@@ -481,13 +494,14 @@ def _lexists_at(dir_fd: int, name: str) -> bool:
         return True
 
 
-def _atomic_replace_dir(src: str, dst: str) -> None:
+def _atomic_replace_dir(src: str, dst: str, *, expected_sha256: str | None = None) -> None:
     """Copy `src` to temp, atomic rename into `dst`, backup existing `dst`, rollback on failure.
 
     The final rename and rollback are descriptor-relative against a pinned parent directory
     (requires `os.rename` dir_fd support; fails closed otherwise). Temporary and backup
     directories are removed only when their path still identifies the inode we created.
-    No blind rmtree.
+    If `expected_sha256` is given, the copied payload is hashed before any rename and must
+    match it (detects a snapshot changed between verification and copy). No blind rmtree.
     """
     src = _canonical(src)
     dst = _canonical(dst)
@@ -507,6 +521,10 @@ def _atomic_replace_dir(src: str, dst: str) -> None:
     tmp_fd: int | None = None
     try:
         _safe_copy_tree(src, payload)            # payload tmp; _safe_copy_tree cleans payload on copy failure
+        if expected_sha256 is not None:
+            copied_sha = tree_sha256(payload)
+            if copied_sha != expected_sha256:    # snapshot changed between verification and copy
+                raise UnsafePath(f"snapshot changed during restore: {expected_sha256} != {copied_sha}")
         tmp_fd = _open_dir_pinned(tmp)
         if _lexists_at(parent_fd, dst_name):
             backup_name = ".restore-bak-" + uuid.uuid4().hex

@@ -159,8 +159,23 @@ class _Pending:
 # --------------------------------------------------------------------------- #
 
 def _event_id(flow: Any) -> str:
+    """Stable per-flow id across request/response/error hooks.
+
+    mitmproxy flows have ``id``. For duck-typed flows without one, store the
+    generated id on the flow so the response hook cannot lose the pairing.
+    """
     fid = getattr(flow, "id", None)
-    return str(fid) if fid else uuid.uuid4().hex
+    if fid:
+        return str(fid)
+    eid = getattr(flow, "_traceforge_event_id", None)
+    if eid:
+        return str(eid)
+    eid = uuid.uuid4().hex
+    try:
+        setattr(flow, "_traceforge_event_id", eid)
+    except Exception:
+        pass
+    return eid
 
 
 def _method(req: Any) -> str:

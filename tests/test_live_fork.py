@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 
+from traceforge.fork import ConnectionReset
 from traceforge.live_fork import LiveResponse, live_fork
 from traceforge.wal import WalWriter
 from traceforge.workspace import snapshot_workspace
@@ -100,6 +101,41 @@ class LiveForkTests(unittest.TestCase):
         self.assertEqual(req.request.body_encoding, "base64")
         self.assertEqual(base64.b64decode(req.request.body), raw)
 
+    def test_workspace_not_restored_when_prefix_replay_fails(self) -> None:
+        ws_src = os.path.join(self.tmp, "ws_snap_src"); os.makedirs(ws_src)
+        with open(os.path.join(ws_src, "f.txt"), "w") as fh:
+            fh.write("SNAPSHOT")
+        snap = snapshot_workspace(ws_src, os.path.join(self.tmp, "ws_snap"))
+        target = os.path.join(self.tmp, "ws_target"); os.makedirs(target)
+        with open(os.path.join(target, "f.txt"), "w") as fh:
+            fh.write("KEEP")
+
+        p = os.path.join(self.tmp, "err-prefix.wal")
+        with WalWriter(p, run_id="r") as w:
+            s1 = w.write_request(kind="http", method="GET", url=URL1, body=None, step=1)
+            w.write_response(parent_seq=s1, kind="http", response=None,
+                             error={"type": "timeout", "message": "boom"}, step=1)
+            s2 = w.write_request(kind="http", method="GET", url=URL2, body=None, step=2)
+            w.write_response(parent_seq=s2, kind="http", status=200, body=b"a2", step=2)
+
+        child = os.path.join(self.tmp, "err-child.wal")
+        with self.assertRaises(ConnectionReset):
+            live_fork(p, at=2, upstream=lambda *a: LiveResponse(200, {}, b"x"), child_wal=child,
+                      workspace_snapshot=snap, workspace_target=target)
+        with open(os.path.join(target, "f.txt")) as fh:
+            self.assertEqual(fh.read(), "KEEP")          # no workspace mutation before validation
+        self.assertFalse(os.path.lexists(child))
+
+    def test_sidecar_failure_removes_child_created_by_this_call(self) -> None:
+        from unittest import mock
+        import traceforge.live_fork as lf
+        child = os.path.join(self.tmp, "sidecar-fail.wal")
+        with mock.patch.object(lf, "write_forked_from", side_effect=RuntimeError("sidecar boom")):
+            with self.assertRaises(RuntimeError):
+                live_fork(self.src, at=1, upstream=lambda *a: LiveResponse(200, {}, b"x"), child_wal=child)
+        self.assertFalse(os.path.lexists(child))
+        self.assertFalse(os.path.lexists(os.path.join(self.tmp, "fork.wal.forked_from.json")))
+
     def test_failure_recovery_original_unchanged_child_removed(self) -> None:
         child = os.path.join(self.tmp, "fail.wal")
         def boom(method, url, headers, body):
@@ -123,6 +159,7 @@ class OExclHardeningTests(unittest.TestCase):
             live_fork(src, at=1, upstream=lambda *x: LiveResponse(200, {}, b"x"), child_wal=child)
         self.assertEqual(open(child, "rb").read(), b"PREEXISTING")   # not overwritten/truncated
         self.assertEqual(open(src, "rb").read(), before_src)         # original unchanged
+        self.assertFalse(os.path.lexists(os.path.join(tmp, "fork.wal.forked_from.json")))  # no orphan sidecar
 
     def test_concurrent_creation_does_not_clobber_and_cleans_own_tmp(self) -> None:
         from traceforge.live_fork import _atomic_create_no_overwrite
@@ -165,6 +202,19 @@ class OExclHardeningTests(unittest.TestCase):
                 _atomic_create_no_overwrite(t, dst)               # recognized hard-link-unsupported -> O_EXCL fallback
         self.assertEqual(open(dst, "rb").read(), b"OTHER-WINNER")  # NOT unlinked/deleted
         self.assertFalse(os.path.lexists(t))                       # own tmp cleaned
+
+    def test_fallback_fdopen_failure_cleans_only_own_destination(self) -> None:
+        from unittest import mock
+        from traceforge.live_fork import _atomic_create_no_overwrite
+        tmp = tempfile.mkdtemp(); t = os.path.join(tmp, "t"); dst = os.path.join(tmp, "dst")
+        with open(t, "wb") as fh:
+            fh.write(b"NEW")
+        with mock.patch.object(os, "link", side_effect=NotImplementedError("unsupported")), \
+             mock.patch("traceforge.live_fork.os.fdopen", side_effect=OSError("fdopen boom")):
+            with self.assertRaises(OSError):
+                _atomic_create_no_overwrite(t, dst)
+        self.assertFalse(os.path.lexists(dst))              # own O_EXCL destination removed
+        self.assertFalse(os.path.lexists(t))                # own temp removed
 
     def test_failure_cleanup_does_not_delete_preexisting(self) -> None:
         tmp = tempfile.mkdtemp(); src = os.path.join(tmp, "s.wal"); _build_source(src)

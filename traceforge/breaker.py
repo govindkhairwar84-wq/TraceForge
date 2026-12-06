@@ -109,12 +109,15 @@ def _sse_usage_tokens(body: str) -> int | None:
         except Exception:
             continue                          # kharab data line; rest still counts
         for u in _usage_objects(data):
-            if isinstance(u.get("total_tokens"), int):
-                max_total = u["total_tokens"] if max_total is None else max(max_total, u["total_tokens"])
-            if isinstance(u.get("input_tokens"), int):
-                max_in = u["input_tokens"] if max_in is None else max(max_in, u["input_tokens"])
-            if isinstance(u.get("output_tokens"), int):
-                max_out = u["output_tokens"] if max_out is None else max(max_out, u["output_tokens"])
+            total = u.get("total_tokens")
+            inp = u.get("input_tokens")
+            out = u.get("output_tokens")
+            if isinstance(total, int) and not isinstance(total, bool):
+                max_total = total if max_total is None else max(max_total, total)
+            if isinstance(inp, int) and not isinstance(inp, bool):
+                max_in = inp if max_in is None else max(max_in, inp)
+            if isinstance(out, int) and not isinstance(out, bool):
+                max_out = out if max_out is None else max(max_out, out)
     if max_total is not None:
         return max_total
     if max_in is not None or max_out is not None:

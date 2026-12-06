@@ -12,7 +12,7 @@ circuit breaker, ddmin shrinker, CI export). Keep it **language-agnostic** and *
 - **Response-later**: the `response` line is appended *after* the call completes, linked to its
   request by `parent_seq`. A request may have **no** response line (crash, pending, or error-only).
 - **Durability**: each line ends with `\n`; writer does `flush()` + `os.fsync()` after every line.
-- **Crash tolerance**: a partially written trailing line may be ignored by readers; earlier lines stay valid. On reopen, the writer truncates an incomplete trailing line (one without a final newline) before appending; complete records are never modified.
+- **Crash tolerance**: a partially written trailing line may be ignored by readers; earlier lines stay valid. On reopen, a complete trailing JSON record that lost only its final newline is preserved (the newline is restored); a trailing line that is not a schema-valid WAL record is truncated before appending. Earlier records are never modified.
 - **Ordering**: `seq` is a monotonic integer starting at `0`, assigned by the writer. `response.seq > response.parent_seq`.
 - **Blank lines**: readers skip empty lines.
 - **Versioning**: every line carries `"v": 1`. Readers reject unknown versions. New fields are added
@@ -118,6 +118,8 @@ Requests are replayed in `seq` order; repeated identical keys replay in recorded
 - strict JSON per line; unknown `v` → error; unknown `kind`/`phase` → error
 - required fields must be present and non-empty (`seq`, `ts`, `run_id`, `kind`, `phase`, `request.method`, `request.url`, `parent_seq`)
 - orphan `response` (no preceding matching `request`) → error
+- `response.seq` must be greater than its `parent_seq`; a response must match its request's
+  `run_id` and `kind` → otherwise error
 - duplicate `seq`, or second `response` for the same `parent_seq` → error
 - a `request` with no matching `response` is allowed (paired with `null`)
 
