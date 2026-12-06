@@ -306,6 +306,8 @@ def record_from_dict(d: Any, source: str = "<memory>") -> WalRecord:
         parent_seq = _req_int(d, "parent_seq", source)
         if parent_seq < 0:
             raise WalSchemaError(f"{source}: 'parent_seq' must be >= 0, got {parent_seq}")
+        if seq <= parent_seq:
+            raise WalSchemaError(f"{source}: response seq {seq} must be greater than parent_seq {parent_seq}")
         response: WalResponse | None = None
         resp = d.get("response")
         if resp is not None:
@@ -371,10 +373,12 @@ def _recover_last_seq(path: str) -> int:
 
 
 def _repair_partial_tail(path: str) -> None:
-    """Drop a crash-truncated trailing line (no final newline) before appending.
+    """Repair a trailing line that has no final newline before appending.
 
-    Complete records are never modified. Without this, the next append would be
-    concatenated onto the partial line and the new record would be unreadable.
+    A crash can leave a partial line, but it can also leave a *complete* JSON
+    record whose final newline was not written. The latter is preserved by
+    appending the missing newline; only a line that is not a schema-valid WAL
+    record is truncated. Earlier records are never modified.
     """
     try:
         fh = open(path, "rb+")
@@ -389,16 +393,31 @@ def _repair_partial_tail(path: str) -> None:
         if fh.read(1) == b"\n":
             return
         pos = end
+        start = 0
         while pos > 0:
-            start = max(0, pos - 65536)
-            fh.seek(start)
-            chunk = fh.read(pos - start)
+            chunk_start = max(0, pos - 65536)
+            fh.seek(chunk_start)
+            chunk = fh.read(pos - chunk_start)
             idx = chunk.rfind(b"\n")
             if idx != -1:
-                fh.truncate(start + idx + 1)
-                return
-            pos = start
-        fh.truncate(0)
+                start = chunk_start + idx + 1
+                break
+            pos = chunk_start
+        fh.seek(start)
+        tail = fh.read()
+        keep = False
+        try:
+            record_from_dict(json.loads(tail.decode("utf-8")), source=f"{path}:trailing")
+            keep = True
+        except Exception:
+            keep = False
+        if keep:
+            fh.seek(0, os.SEEK_END)
+            fh.write(b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        else:
+            fh.truncate(start)
 
 
 def _recover_last_step(path: str, run_id: str | None) -> int:
@@ -480,6 +499,7 @@ class WalWriter:
                 if assigned_step is None:
                     assigned_step = self._step
                     self._step += 1
+        assigned_step = _opt_int(assigned_step, "step", "write_request")
         seq = self._seq
         self._seq += 1
         record = WalRequestRecord(
@@ -508,10 +528,35 @@ class WalWriter:
         _validate_kind(kind, "write_response")
         if not isinstance(parent_seq, int) or isinstance(parent_seq, bool) or parent_seq < 0:
             raise WalSchemaError(f"write_response: parent_seq must be int >= 0, got {parent_seq!r}")
+        if parent_seq >= self._seq:
+            raise WalSchemaError(
+                f"write_response: parent_seq {parent_seq} must refer to an earlier request "
+                f"(next response seq is {self._seq})"
+            )
+        if status is not None and (not isinstance(status, int) or isinstance(status, bool)):
+            raise WalSchemaError(f"write_response: status must be an integer or null, got {status!r}")
+        if duration_ms is not None and (not isinstance(duration_ms, (int, float)) or isinstance(duration_ms, bool)):
+            raise WalSchemaError(f"write_response: duration_ms must be a number or null, got {duration_ms!r}")
+        step = _opt_int(step, "step", "write_response")
         if response is _UNSET:
             text, enc, digest = encode_body(body)
             response = WalResponse(status=status, headers=_norm_headers(redact_headers(headers, sensitive_headers=self.sensitive_headers, redacted_value=self.redacted_value)), body=text,
                                    body_encoding=enc, body_sha256=digest)
+        elif response is not None:
+            # An explicit WalResponse still goes through the same schema checks and header redaction.
+            if response.status is not None and (not isinstance(response.status, int) or isinstance(response.status, bool)):
+                raise WalSchemaError(f"write_response: response.status must be an integer or null, got {response.status!r}")
+            _body_encoding(response.body_encoding, "write_response")
+            _opt_str(response.body, "body", "write_response")
+            _opt_str(response.body_sha256, "body_sha256", "write_response")
+            response = WalResponse(
+                status=response.status,
+                headers=_norm_headers(redact_headers(response.headers, sensitive_headers=self.sensitive_headers,
+                                                     redacted_value=self.redacted_value)),
+                body=response.body,
+                body_encoding=response.body_encoding,
+                body_sha256=response.body_sha256,
+            )
         wal_error: WalError | None = None
         if error is not None:
             if isinstance(error, WalError):
@@ -580,9 +625,23 @@ def pair_calls(records: Iterable[WalRecord]) -> list[WalCall]:
             pending[rec.seq] = call
             order.append(call)
         else:  # WalResponseRecord
+            if rec.seq <= rec.parent_seq:
+                raise WalSchemaError(
+                    f"response seq={rec.seq} must be greater than parent_seq={rec.parent_seq}"
+                )
             call = pending.get(rec.parent_seq)
             if call is None:
                 raise WalSchemaError(f"orphan response seq={rec.seq}: no request with seq={rec.parent_seq}")
+            if rec.run_id != call.request.run_id:
+                raise WalSchemaError(
+                    f"response seq={rec.seq} run_id={rec.run_id!r} does not match "
+                    f"request seq={call.request.seq} run_id={call.request.run_id!r}"
+                )
+            if rec.kind != call.request.kind:
+                raise WalSchemaError(
+                    f"response seq={rec.seq} kind={rec.kind!r} does not match "
+                    f"request seq={call.request.seq} kind={call.request.kind!r}"
+                )
             if call.response is not None:
                 raise WalSchemaError(f"duplicate response for parent_seq={rec.parent_seq}")
             call.response = rec

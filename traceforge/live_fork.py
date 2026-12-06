@@ -83,17 +83,18 @@ def live_fork(
                         normalizers=normalizers, boundary=boundary, wal_sha256=original_sha256)
     forked_from = fr.forked_from.to_dict()
 
-    # restore selected workspace snapshot BEFORE any live execution
-    workspace_restored: str | None = None
-    if restore_workspace and workspace_snapshot is not None and workspace_target is not None:
-        workspace_restored = restore_snapshot(workspace_snapshot, workspace_target)
-
     # REPLAY original calls through explicit Step N boundary: recorded prefix 1..N-1 (ordered)
     # is replayed via ForkedReplayer.replay_prefix; Step N itself is `step_n_request` (editable).
+    # This validation happens BEFORE any workspace mutation.
     _replay_recorded_prefix(fr)
 
     # live N+1 onward = original recorded calls strictly after N (not served from recorded responses)
     live_after = _calls_after_boundary(source_wal, fr, raw, at, boundary)
+
+    # restore selected workspace snapshot only after the fork boundary validated, before live execution
+    workspace_restored: str | None = None
+    if restore_workspace and workspace_snapshot is not None and workspace_target is not None:
+        workspace_restored = restore_snapshot(workspace_snapshot, workspace_target)
 
     child_dir = os.path.dirname(child_wal) or "."
     os.makedirs(child_dir, exist_ok=True)
@@ -105,6 +106,7 @@ def live_fork(
     os.close(fd)
 
     live_calls = 0
+    sidecar: str | None = None
     try:
         with WalWriter(tmp_child, run_id="live-fork") as w:
             # step N (edited request, kept separate; recorded prefix already validated by ForkedReplayer)
@@ -118,16 +120,25 @@ def live_fork(
             # live N+1 onward -> injected local upstream
             for call in live_after:
                 method, url, headers, body = _req_view(call)
-                resp = upstream(method, url, headers, body)
+                # request-first: the child WAL records the call before the upstream side effect
                 s = w.write_request(kind=kind, method=method, url=url, headers=headers, body=body)
+                resp = upstream(method, url, headers, body)
                 w.write_response(parent_seq=s, kind=kind, status=resp.status,
                                  headers=_norm_headers(resp.headers), body=resp.body)
                 live_calls += 1
 
-        # in-band forked_from on first request + atomic sidecar
+        # in-band forked_from on first request
         add_forked_from_in_band(tmp_child, forked_from, original_wal=source_wal)
-        sidecar = write_forked_from(forked_from, child_dir)
         _atomic_create_no_overwrite(tmp_child, child_wal)   # atomic O_EXCL; never overwrites existing; original untouched
+        try:
+            # sidecar only after the child exists; a failed child creation must not leave a sidecar
+            sidecar = write_forked_from(forked_from, child_dir)
+        except Exception:
+            try:
+                os.unlink(child_wal)                         # child created by THIS invocation
+            except OSError:
+                pass
+            raise
     except Exception:
         try:
             if os.path.lexists(tmp_child):
@@ -209,8 +220,8 @@ def _atomic_create_no_overwrite(tmp: str, dst: str) -> None:
             created_this_call = True
             st = os.fstat(fd)
             created_dev, created_ino = st.st_dev, st.st_ino
-            out = os.fdopen(fd, "wb"); fd = None
             try:
+                out = os.fdopen(fd, "wb"); fd = None
                 with out, open(tmp, "rb") as inp:
                     shutil.copyfileobj(inp, out)
             except Exception:

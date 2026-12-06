@@ -44,6 +44,10 @@ class SSEUsageMergeTests(unittest.TestCase):
         sse = 'data: {"usage":{},"message":{"usage":{"input_tokens":10,"output_tokens":5}}}\n\n'
         self.assertEqual(_tokens(_call(sse)), 15)
 
+    def test_boolean_usage_values_are_not_counted_as_tokens(self) -> None:
+        sse = 'data: {"usage":{"total_tokens":true,"input_tokens":3,"output_tokens":false}}\n\n'
+        self.assertEqual(_tokens(_call(sse)), 3)   # bool is not an integer token count
+
     def test_duplicate_usage_events_do_not_double_count(self) -> None:
         sse = ('data: {"usage":{"input_tokens":10,"output_tokens":1}}\n\n'
                'data: {"usage":{"output_tokens":5}}\n\n'

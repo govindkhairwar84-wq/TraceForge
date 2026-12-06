@@ -64,8 +64,12 @@ class NativeLiveForkTests(unittest.TestCase):
         self.assertEqual(trig.request.url, L1)
         self.assertIsNone(trig.response)
         # actual forwarded responses recorded; sequential incoming forwarded + recorded
-        a.response(FakeFlow(L1, response=FakeResponse(200, b"live1")))
-        a.response(FakeFlow(L2, response=FakeResponse(201, b"live2")))
+        trig.response = FakeResponse(200, b"live1")
+        a.response(trig)
+        f2 = FakeFlow(L2)
+        a.request(f2)
+        f2.response = FakeResponse(201, b"live2")
+        a.response(f2)
         a.done()
         # original byte-for-byte unchanged
         self.assertEqual(open(self.src, "rb").read(), self.before)
@@ -104,6 +108,27 @@ class NativeLiveForkTests(unittest.TestCase):
         a.request(f)
         self.assertFalse(a._started)   # filtered; no scaffold; no rewrite
 
+    def test_existing_child_wal_not_overwritten(self) -> None:
+        with open(self.child, "wb") as fh:
+            fh.write(b"PREEXISTING")
+        a = self._addon()
+        a.request(FakeFlow(TRIG))
+        a.done()
+        with open(self.child, "rb") as fh:
+            self.assertEqual(fh.read(), b"PREEXISTING")
+        self.assertTrue(a.errors)                     # no-overwrite failure recorded
+
+    def test_begin_failure_kills_flow_and_cleans_child(self) -> None:
+        from unittest import mock
+        import traceforge.native_live_fork_mitm as n
+        a = self._addon()
+        flow = FakeFlow(TRIG)
+        with mock.patch.object(n, "_calls_after_boundary", side_effect=RuntimeError("boom")):
+            a.request(flow)
+        self.assertTrue(flow.killed)                  # never silently forwards after fork setup failure
+        self.assertFalse(os.path.lexists(self.child))
+        self.assertTrue(a.errors)
+
 
     # TF-10: deterministic live assign_step; no prefix/live collision; failed flow doesn't corrupt; child replays ordered.
     def test_tf10_assign_step_sequential_and_failure(self) -> None:
@@ -117,11 +142,19 @@ class NativeLiveForkTests(unittest.TestCase):
             w.write_response(parent_seq=s3, kind="http", status=200, body=b"2", step=3)
         before = open(p, "rb").read()
         a = NativeLiveForkAddon(p, at=1, child_wal=src_child, trigger_url_substring="/trigger")
+        def live(url, *, status=200, body=b"x", error=None):
+            f = FakeFlow(url, error=error)
+            a.request(f)
+            if error is None:
+                f.response = FakeResponse(status, body)
+                a.response(f)
+            else:
+                a.error(f)
         a.request(FakeFlow(TRIG))
-        a.response(FakeFlow(L1, response=FakeResponse(200, b"x")))   # N+1
-        a.response(FakeFlow(L2, response=FakeResponse(200, b"x")))   # N+2
-        a.error(FakeFlow(L1, error="boom"))                          # failed/interrupted flow
-        a.response(FakeFlow(L2, response=FakeResponse(200, b"y")))    # retry after failure
+        live(L1)                                                    # N+1
+        live(L2)                                                    # N+2
+        live(L1, error="boom")                                       # failed/interrupted flow
+        live(L2, body=b"y")                                         # retry after failure
         a.done()
         raw = [json.loads(l) for l in open(src_child).read().splitlines() if l.strip()]
         reqs = [r for r in raw if r["phase"] == "request"]
@@ -129,10 +162,7 @@ class NativeLiveForkTests(unittest.TestCase):
         # deterministic; Step N (==at==1) then live N+1,N+2,... ; no collision; seq ordered
         self.assertEqual(steps, sorted(steps))
         self.assertEqual(len(steps), len(set(steps)))
-        self.assertEqual(steps[0], 1)
-        self.assertEqual(steps[1], 2)            # N+1
-        self.assertEqual(steps[2], 3)            # N+2
-        self.assertEqual(steps[3:], [4, 5])      # failed flow + retry keep incrementing
+        self.assertEqual(steps, [1, 2, 3, 4, 5, 6])  # Step N then every live flow (incl. failed/retry)
         # request/response pairs keep ordered seq + parent linkage
         seqs = [r["seq"] for r in raw]
         self.assertEqual(seqs, sorted(seqs))
@@ -178,10 +208,11 @@ class NativeLiveForkTests(unittest.TestCase):
                                 trigger_url_substring="/trigger")
         f1 = FakeFlow(TRIG); a.request(f1)
         native_seen = [(f1.request.method, f1.request.url, f1.request.content)]
-        f2 = FakeFlow(L2, response=FakeResponse(200, b"x"))
+        f2 = FakeFlow(L2)
         f2.request.method = "POST"; f2.request.content = b"b3"
         a.request(f2)
         native_seen.append((f2.request.method, f2.request.url, f2.request.content))
+        f2.response = FakeResponse(200, b"x")
         a.response(f2); a.done()
         self.assertEqual(seen, native_seen)      # same N+1.. requests on both forwarding paths
 
@@ -191,13 +222,20 @@ if __name__ == "__main__":
 
 # --- real mitmdump + local fake upstream integration (skipped if mitmdump unavailable) ---
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
 import http.server
 
-MITMDUMP = "/root/venv/bin/mitmdump" if os.path.exists("/root/venv/bin/mitmdump") else shutil.which("mitmdump")
+MITMDUMP = os.environ.get("MITMDUMP") or shutil.which("mitmdump")
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
 
 
 @unittest.skipUnless(MITMDUMP, "mitmdump not available")
@@ -205,8 +243,10 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
     def test_native_mitmdump_forwards_and_records_child(self) -> None:
         tmp = tempfile.mkdtemp(); src = os.path.join(tmp, "s.wal")
         child = os.path.join(tmp, "child.wal")
+        log_path = os.path.join(tmp, "mitmdump.log")
         repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        port = 18481
+        port = _free_port()
+        proxy_port = _free_port()
 
         hits = {"n": 0}
         class H(http.server.BaseHTTPRequestHandler):
@@ -235,29 +275,49 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
                 f"addons = [NativeLiveForkAddon({src!r}, at=1, child_wal={child!r}, trigger_url_substring='/trigger')]\n"
             )
         env = dict(os.environ, PYTHONPATH=repo + os.pathsep + os.environ.get("PYTHONPATH", ""))
-        proc = subprocess.Popen([MITMDUMP, "-s", entry, "--listen-host", "127.0.0.1", "--listen-port", "18081"],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        with open(log_path, "wb") as log:
+            proc = subprocess.Popen([MITMDUMP, "-s", entry, "--listen-host", "127.0.0.1", "--listen-port", str(proxy_port)],
+                                    stdout=log, stderr=log, env=env)
+
+        def logtail() -> str:
+            try:
+                with open(log_path, "rb") as fh:
+                    return fh.read()[-2000:].decode("utf-8", "replace")
+            except OSError:
+                return ""
+
         try:
-            time.sleep(6)
+            deadline = time.time() + 30
+            ready = False
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    break
+                try:
+                    with socket.create_connection(("127.0.0.1", proxy_port), timeout=0.5):
+                        ready = True
+                        break
+                except OSError:
+                    time.sleep(0.2)
+            self.assertTrue(ready, f"mitmdump did not become ready:\n{logtail()}")
             import urllib.request
             def via_proxy(url):
-                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": "http://127.0.0.1:18081"}))
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{proxy_port}"}))
                 try:
                     return opener.open(url, timeout=15).status
                 except Exception:
                     return 0
             s_trig = via_proxy(f"http://127.0.0.1:{port}/trigger")
             s2 = via_proxy(f"http://127.0.0.1:{port}/live2")
-            time.sleep(2)
+            time.sleep(0.5)          # let the response hook flush before shutdown
         finally:
             proc.terminate()
             try: proc.wait(timeout=5)
             except Exception: proc.kill()
             srv.shutdown()
 
-        self.assertEqual(s_trig, 200)
-        self.assertEqual(s2, 200)
-        self.assertTrue(os.path.exists(child))
+        self.assertEqual(s_trig, 200, logtail())
+        self.assertEqual(s2, 200, logtail())
+        self.assertTrue(os.path.exists(child), logtail())
         self.assertEqual(open(src, "rb").read(), before)   # original WAL byte-identical
         raw = [json.loads(l) for l in open(child).read().splitlines() if l.strip()]
         self.assertGreaterEqual(len(raw), 4)               # step N + at least 2 live request/response pairs

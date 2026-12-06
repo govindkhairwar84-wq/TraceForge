@@ -138,6 +138,16 @@ class RecordingTests(TmpCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[1]["phase"], "response")
 
+    def test_flow_without_id_keeps_stable_event_id_across_hooks(self) -> None:
+        rec = self.recorder()
+        flow = make_flow(event_id="", with_response=False)   # no flow.id: fallback id must persist
+        rec.request(flow)
+        flow.response = FakeResponse(status_code=200, headers={}, content=b"ok", raw_content=b"ok")
+        rec.response(flow)
+        req, resp = self.lines()
+        self.assertEqual(req["event_id"], resp["event_id"])
+        self.assertEqual(resp["parent_seq"], req["seq"])
+
     def test_response_matches_request_same_event_id_and_parent_seq(self) -> None:
         rec = self.recorder()
         rec.request(make_flow(event_id="evt-42", with_response=False))
