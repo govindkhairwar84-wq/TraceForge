@@ -50,9 +50,9 @@ Known limits:
 
 | Platform | Status |
 |---|---|
-| Linux | Verified and covered by CI (Ubuntu; Python 3.11 and 3.13 jobs pass). Python >= 3.11. |
-| macOS | Not supported yet. The Python matrix fails: workspace paths under `/var` are rejected because `/var` is a symlink. |
-| Windows | Not supported yet. The Python matrix fails because `O_NOFOLLOW`/`O_DIRECTORY` are unavailable. File mode `0600` is also not enforced on Windows. |
+| Linux | Verified and covered by CI (Ubuntu; Python 3.11, 3.12 and 3.13 jobs pass). Python >= 3.11. |
+| macOS | Verified (CI) on Python 3.11, 3.12 and 3.13. Python >= 3.11. |
+| Windows | CI matrix passes for the non-workspace suite (record, replay, shrink, CLI). Workspace snapshot/restore is not available (needs `O_NOFOLLOW`/`O_DIRECTORY`), so its tests skip. File mode `0600` is not enforced. |
 | Android / Termux | Runs on proot Debian (verified in this environment); not a claim of native Termux support. |
 
 The cross-platform matrix is an informational workflow (`continue-on-error`); a
@@ -112,6 +112,33 @@ print(out.status, out.body_bytes())
 - Replay is offline. No network call is made.
 - A request that was not recorded raises `ReplayMiss`.
 - `body=None` and `body=b""` are treated as the same empty body.
+
+## Command line (`tf`)
+
+```bash
+tf --version
+tf record --wal run.wal --hosts api.example.com --port 8080
+tf inspect run.wal
+tf report run.wal --out report.md          # .html/.htm -> HTML, otherwise Markdown
+tf replay-check run.wal --method POST --url https://api.example.com/v1/chat --body-file body.json
+tf shrink run.wal --out small.wal --cmd "pytest -q"   # temp WAL path is appended
+tf export run.wal --out regression.wal
+```
+
+- `inspect` and `replay-check` never print request/response bodies or header values.
+- `shrink` uses ddmin: the command receives a temporary WAL path and a non-zero exit means the failure still reproduces. Incomplete calls are rejected, not silently completed.
+- `export` writes a schema-v1 regression WAL with request bodies stripped by default and prints only whether a possible secret was detected.
+
+## Semantic error loop (opt-in)
+
+`traceforge.loop_semantic.detect_error_loop(calls, repeat=5, min_similarity=0.9)`
+compares only the **response error text** of failing calls (status >= 400 or a
+recorded error), after removing UUIDs, timestamps and digits. It uses token-set
+Jaccard similarity. It never reads request bodies.
+
+It is off by default. Enable it per breaker with `CircuitBreaker(semantic=True)`.
+This is a heuristic for similar error messages, not a semantic understanding of
+the failure, and it does not replace exact loop detection.
 
 ## Run the tests
 
