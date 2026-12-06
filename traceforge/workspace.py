@@ -296,7 +296,8 @@ def _safe_copy_tree(src: str, dst: str) -> os.stat_result:
     A pre-existing destination is never deleted; the original exception is re-raised.
     Returns the created destination's `stat_result` so callers can do identity-checked cleanup.
     """
-    src = os.path.abspath(src)
+    src = _canonical(src)
+    dst = _canonical(dst)
     src_sha_before = tree_sha256(src)                      # TF-07: verify source unchanged across copy
     entries = _scan_tree(src)                              # validate source (no symlinks/unsupported)
     created_dest = False
@@ -383,7 +384,7 @@ def _tree_files(root: str) -> list[tuple[str, str]]:
 def tree_sha256(root: str) -> str:
     """Ordered tree hash over relpath + file bytes. **No symlinks (UnsafePath); never reads target.**"""
     h = hashlib.sha256()
-    root = os.path.abspath(os.path.expanduser(root))
+    root = _canonical(root)
     for rel, full in _tree_files(root):
         h.update(rel.encode("utf-8"))
         h.update(b"\0")
@@ -484,6 +485,8 @@ def _atomic_replace_dir(src: str, dst: str) -> None:
     directories are removed only when their path still identifies the inode we created.
     No blind rmtree.
     """
+    src = _canonical(src)
+    dst = _canonical(dst)
     parent = os.path.dirname(dst) or os.sep
     os.makedirs(parent, exist_ok=True)
     if not _RENAME_DIR_FD:
