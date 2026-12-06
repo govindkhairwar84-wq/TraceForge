@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.1
+
+- Test cleanup: replaced unclosed `open()` calls in tests with `pathlib`
+  helpers, eliminating `ResourceWarning` noise (51 sites, 15 test files);
+  replaced a dummy `sk-ant-` style credential in tests with a clearly
+  synthetic placeholder so secret scanners do not false-positive.
+  Test-only change; no runtime behaviour change.
+- CI: updated `actions/checkout` to v7.0.1 and `actions/setup-python` to
+  v7.1.0 (both Node 24), removing Node 20 deprecation annotations.
+- Fixed `SECURITY.md` issue/advisory links to point at the actual
+  `TraceForge` repository.
+- README: added a "Bring your own API key, use any platform" section —
+  CassetteAgent needs and stores no provider key and is not tied to a
+  single provider or operating system (verified limits still apply; see
+  the Platforms table).
+
 ## v0.1.0
 
 Formerly TraceForge / agentcassette.

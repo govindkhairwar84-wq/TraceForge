@@ -5,6 +5,16 @@ CassetteAgent sits between your agent and an LLM/API as a mitmproxy addon,
 writes every call to an append-only `.wal` file, and can serve the exact
 recorded responses back offline.
 
+## Bring your own API key, use any platform
+
+CassetteAgent does not need or store a provider API key, and it is not tied
+to a single provider or operating system. Use your own key in your client's
+normal request header (`Authorization`, `x-api-key`, ...) for any HTTP
+provider you allowlist with `--hosts`, and run it on Linux, macOS, Windows,
+or Android/Termux within the verified limits in the
+[Platforms](#platforms) table below. Keys in request bodies are **not**
+redacted — keep keys in headers only (see the safety notes below).
+
 ## Read this first (safety)
 
 - **Treat every `.wal` file like a password file.** Request and response
