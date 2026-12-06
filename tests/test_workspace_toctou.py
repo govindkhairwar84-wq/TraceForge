@@ -36,6 +36,7 @@ def _src(tmp: str, name="f", content=b"original-content"):
     return src, p
 
 
+@unittest.skipIf(os.name == "nt", "workspace requires POSIX O_NOFOLLOW/O_DIRECTORY/dir_fd")
 class TOCTOURegressionTests(unittest.TestCase):
     def _tmp(self) -> str:
         tmp = tempfile.mkdtemp()

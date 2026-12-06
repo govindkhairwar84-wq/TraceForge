@@ -8,6 +8,7 @@ import unittest
 from traceforge.workspace import restore_snapshot, snapshot_workspace, tree_sha256
 
 
+@unittest.skipIf(os.name == "nt", "workspace requires POSIX O_NOFOLLOW/O_DIRECTORY/dir_fd")
 class WorkspaceTests(unittest.TestCase):
     def test_snapshot_restore_and_tree_hash(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -52,6 +53,7 @@ def _mk_ws(root, name="ws"):
     return src
 
 
+@unittest.skipIf(os.name == "nt", "workspace requires POSIX O_NOFOLLOW/O_DIRECTORY/dir_fd")
 class P0SnapshotSafetyTests(unittest.TestCase):
     def test_src_equals_dest_rejected_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -102,6 +104,7 @@ class P0SnapshotSafetyTests(unittest.TestCase):
                 self.assertEqual(fh.read(), "keepme")
 
 
+@unittest.skipIf(os.name == "nt", "workspace requires POSIX O_NOFOLLOW/O_DIRECTORY/dir_fd")
 class P0RestoreSafetyTests(unittest.TestCase):
     def _snap(self, d):
         src = _mk_ws(d, "ws")
@@ -166,6 +169,7 @@ class P0RestoreSafetyTests(unittest.TestCase):
 # C2.4 P1 symlink boundary safety: REJECT ALL SYMLINKS
 # --------------------------------------------------------------------------- #
 
+@unittest.skipIf(os.name == "nt", "workspace requires POSIX O_NOFOLLOW/O_DIRECTORY/dir_fd")
 class P1SymlinkSafetyTests(unittest.TestCase):
     def _src(self, d):
         src = os.path.join(d, "ws")
@@ -300,6 +304,7 @@ def _simple_src(d):
     return src
 
 
+@unittest.skipIf(os.name == "nt", "workspace requires POSIX O_NOFOLLOW/O_DIRECTORY/dir_fd")
 class P1_1UnsupportedAndPartialTests(unittest.TestCase):
     def test_fifo_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as d:

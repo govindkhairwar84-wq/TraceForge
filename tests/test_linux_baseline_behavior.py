@@ -34,6 +34,7 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         self.assertIn("ok", r.stdout)
 
+    @unittest.skipIf(os.name == "nt", "preflight.sh and its stub scripts require POSIX bash")
     def test_preflight_executes_controlled_nonroot(self) -> None:
         tmp = tempfile.mkdtemp(); bindir = os.path.join(tmp, "bin"); os.makedirs(bindir)
         # stub `id` (non-root uid=1000), stub `mitmdump`, no real mitmproxy needed
@@ -50,6 +51,7 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
         self.assertIn("not_root", (r.stdout + r.stderr))
         self.assertTrue(os.path.exists(env["REPORT"]))
 
+    @unittest.skipIf(os.name == "nt", "preflight.sh and its stub scripts require POSIX bash")
     def test_preflight_nonroot_check_rejects_root(self) -> None:
         tmp = tempfile.mkdtemp(); bindir = os.path.join(tmp, "bin"); os.makedirs(bindir)
         open(os.path.join(bindir, "id"), "w").write("#!/bin/sh\necho 0\n")   # root uid=0

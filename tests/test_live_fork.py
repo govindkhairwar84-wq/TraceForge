@@ -33,6 +33,7 @@ class LiveForkTests(unittest.TestCase):
         _build_source(self.src)
         self.src_bytes = open(self.src, "rb").read()
 
+    @unittest.skipIf(os.name == "nt", "workspace snapshot/restore requires POSIX O_NOFOLLOW/O_DIRECTORY")
     def test_boundary_live_request_workspace_metadata_original_unchanged(self) -> None:
         # workspace snapshot restored before live execution
         ws_src = os.path.join(self.tmp, "ws_src"); os.makedirs(ws_src)
