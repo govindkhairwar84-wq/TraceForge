@@ -235,3 +235,8 @@ replayer = Replayer(calls)             # offline replay matching
 hit = replayer.match("POST", "https://api.anthropic.com/v1/messages",
                      body=b'{"messages":[]}')
 ```
+
+## License
+
+MIT License, Copyright (c) 2026 Govind Khairwar. See [LICENSE](LICENSE).
+
