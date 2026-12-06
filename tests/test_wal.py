@@ -374,6 +374,7 @@ class C21EventIdStepTests(TmpCase):
 
 
 class WalFileModeTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows does not enforce POSIX 0600 file modes")
     def test_new_wal_created_owner_only_0600(self) -> None:
         import os, stat, tempfile
         from traceforge.wal import WalWriter

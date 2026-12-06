@@ -20,6 +20,10 @@ class UnsafePath(Exception):
     """Unsafe snapshot/restore path (overlap, root/home, existing, traversal). NOT a silent delete."""
 
 
+class UnsupportedPlatform(UnsafePath):
+    """Required POSIX descriptor-relative primitives are unavailable. Never runs unsafely."""
+
+
 def _canonical(path: str) -> str:
     return os.path.normpath(os.path.realpath(os.path.abspath(os.path.expanduser(path))))
 
@@ -64,9 +68,9 @@ _RENAME_DIR_FD = os.rename in os.supports_dir_fd
 def _require_dir_fd_caps() -> None:
     """Fail closed unless no-follow descriptor-relative directory traversal is available."""
     if not _O_NOFOLLOW or not _O_DIRECTORY:
-        raise UnsafePath("platform lacks O_NOFOLLOW/O_DIRECTORY; refusing unsafe traversal")
+        raise UnsupportedPlatform("platform lacks O_NOFOLLOW/O_DIRECTORY; refusing unsafe traversal")
     if not _OPEN_DIR_FD:
-        raise UnsafePath("platform lacks dir_fd-safe open; refusing unsafe traversal")
+        raise UnsupportedPlatform("platform lacks dir_fd-safe open; refusing unsafe traversal")
 
 
 def _scan_tree(root: str) -> list[tuple[str, str, bool]]:
@@ -186,7 +190,7 @@ def _read_regular(full: str) -> bytes:
     # FAIL CLOSED: full descriptor-relative no-follow traversal requires these primitives.
     _require_dir_fd_caps()
     if not _LSTAT_DIR_FD:
-        raise UnsafePath("platform lacks dir_fd-safe lstat; refusing unsafe traversal")
+        raise UnsupportedPlatform("platform lacks dir_fd-safe lstat; refusing unsafe traversal")
     dir_fd = _open_parent_dir_pinned(full)
     try:
         lst_before = os.lstat(name, dir_fd=dir_fd)
@@ -490,7 +494,7 @@ def _atomic_replace_dir(src: str, dst: str) -> None:
     parent = os.path.dirname(dst) or os.sep
     os.makedirs(parent, exist_ok=True)
     if not _RENAME_DIR_FD:
-        raise UnsafePath("platform lacks dir_fd-safe rename; refusing unsafe restore")
+        raise UnsupportedPlatform("platform lacks dir_fd-safe rename; refusing unsafe restore")
     parent_fd = _open_dir_pinned(parent)
     tmp = tempfile.mkdtemp(prefix=".restore-tmp-", dir=parent)
     tmp_stat = os.lstat(tmp)
