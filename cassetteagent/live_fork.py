@@ -225,6 +225,12 @@ def _atomic_create_no_overwrite(tmp: str, dst: str) -> None:
                 with out, open(tmp, "rb") as inp:
                     shutil.copyfileobj(inp, out)
             except Exception:
+                if fd is not None:                   # close before unlink: Windows cannot unlink an open file
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    fd = None
                 if created_this_call:
                     try:
                         cur = os.lstat(dst)

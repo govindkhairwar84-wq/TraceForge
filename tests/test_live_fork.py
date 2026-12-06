@@ -101,6 +101,7 @@ class LiveForkTests(unittest.TestCase):
         self.assertEqual(req.request.body_encoding, "base64")
         self.assertEqual(base64.b64decode(req.request.body), raw)
 
+    @unittest.skipIf(os.name == "nt", "workspace snapshot/restore requires POSIX O_NOFOLLOW/O_DIRECTORY")
     def test_workspace_not_restored_when_prefix_replay_fails(self) -> None:
         ws_src = os.path.join(self.tmp, "ws_snap_src"); os.makedirs(ws_src)
         with open(os.path.join(ws_src, "f.txt"), "w") as fh:
