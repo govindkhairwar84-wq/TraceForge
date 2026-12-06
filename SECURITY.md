@@ -20,8 +20,8 @@ header (`Authorization`, `x-api-key`, ...), which the recorder redacts.
 
 Use the GitHub repository's **Issues** or **Security advisory** feature:
 
-- https://github.com/govindkhairwar84-wq/CassetteAgent/issues
-- https://github.com/govindkhairwar84-wq/CassetteAgent/security/advisories
+- https://github.com/govindkhairwar84-wq/TraceForge/issues
+- https://github.com/govindkhairwar84-wq/TraceForge/security/advisories
 
 Include a description, affected version/commit, reproduction steps, and
 impact. Do **not** include real API keys, credentials, WAL bodies or header
