@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.replay import Replayer
 from cassetteagent.shrink_export import export_regression
@@ -25,7 +26,7 @@ def _call(body=b"orig-body"):
 def _export(call, include_bodies=False):
     tmp = tempfile.mkdtemp(); out = os.path.join(tmp, "r.wal")
     export_regression([call], lambda cs: True, out, include_bodies=include_bodies)
-    return out, open(out, "rb").read()
+    return out, Path(out).read_bytes()
 
 
 class ShrinkExportBodiesTests(unittest.TestCase):

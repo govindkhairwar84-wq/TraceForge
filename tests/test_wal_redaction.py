@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.wal import WalWriter
 
@@ -16,7 +17,7 @@ def _write(headers, *, response_headers=None, body=b"") -> bytes:
     with WalWriter(p, run_id="r") as w:
         s = w.write_request(kind="http", method="GET", url="https://x", body=body, headers=headers)
         w.write_response(parent_seq=s, kind="http", status=200, body=b"", headers=response_headers or {})
-    return open(p, "rb").read()
+    return Path(p).read_bytes()
 
 
 class WalWriterHeaderRedactionTests(unittest.TestCase):
@@ -43,7 +44,7 @@ class WalWriterHeaderRedactionTests(unittest.TestCase):
             s = w.write_request(kind="http", method="GET", url="https://x",
                                 headers={"Authorization": "[REDACTED]"})
             w.write_response(parent_seq=s, kind="http", status=200, body=b"")
-        twice = open(p, "rb").read()
+        twice = Path(p).read_bytes()
         a = json.loads(once.decode().splitlines()[0])["request"]["headers"]
         b = json.loads(twice.decode().splitlines()[0])["request"]["headers"]
         self.assertEqual(a, b)

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -38,8 +39,8 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
     def test_preflight_executes_controlled_nonroot(self) -> None:
         tmp = tempfile.mkdtemp(); bindir = os.path.join(tmp, "bin"); os.makedirs(bindir)
         # stub `id` (non-root uid=1000), stub `mitmdump`, no real mitmproxy needed
-        open(os.path.join(bindir, "id"), "w").write("#!/bin/sh\necho 1000\n")
-        open(os.path.join(bindir, "mitmdump"), "w").write("#!/bin/sh\nexit 0\n")
+        Path(os.path.join(bindir, "id")).write_text("#!/bin/sh\necho 1000\n", encoding="utf-8")
+        Path(os.path.join(bindir, "mitmdump")).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         os.chmod(os.path.join(bindir, "id"), 0o755); os.chmod(os.path.join(bindir, "mitmdump"), 0o755)
         home = os.path.join(tmp, "home"); os.makedirs(os.path.join(home, ".mitmproxy"), exist_ok=True)
         env = dict(os.environ)
@@ -54,8 +55,8 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "preflight.sh and its stub scripts require POSIX bash")
     def test_preflight_nonroot_check_rejects_root(self) -> None:
         tmp = tempfile.mkdtemp(); bindir = os.path.join(tmp, "bin"); os.makedirs(bindir)
-        open(os.path.join(bindir, "id"), "w").write("#!/bin/sh\necho 0\n")   # root uid=0
-        open(os.path.join(bindir, "mitmdump"), "w").write("#!/bin/sh\nexit 0\n")
+        Path(os.path.join(bindir, "id")).write_text("#!/bin/sh\necho 0\n", encoding="utf-8")   # root uid=0
+        Path(os.path.join(bindir, "mitmdump")).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         os.chmod(os.path.join(bindir, "id"), 0o755); os.chmod(os.path.join(bindir, "mitmdump"), 0o755)
         env = dict(os.environ); env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
         env["HOME"] = tmp; env["REPORT"] = os.path.join(tmp, "r.txt"); env.pop("NO_PROXY", None); env.pop("no_proxy", None)
@@ -94,7 +95,7 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
     def test_problem_log_baseline_entry(self) -> None:
         # clean-checkout sanitized fixture; local PROBLEM_LOG.md stays ignored/not published
         p = os.path.join(ROOT, "tests", "fixtures", "problem_log_fixture.md")
-        txt = open(p, encoding="utf-8").read()
+        txt = Path(p).read_text(encoding="utf-8")
         self.assertIn("Linux release baseline", txt)
         self.assertIn("3.11", txt)
 

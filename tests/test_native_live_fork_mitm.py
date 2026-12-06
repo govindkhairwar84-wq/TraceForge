@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.fork import ConnectionReset
 from cassetteagent.native_live_fork_mitm import NativeLiveForkAddon
@@ -50,7 +51,7 @@ def _build_source(path: str) -> None:
 class NativeLiveForkTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.mkdtemp(); self.src = os.path.join(self.tmp, "s.wal")
-        _build_source(self.src); self.before = open(self.src, "rb").read()
+        _build_source(self.src); self.before = Path(self.src).read_bytes()
         self.child = os.path.join(self.tmp, "child.wal")
 
     def _addon(self, **kw) -> NativeLiveForkAddon:
@@ -72,8 +73,8 @@ class NativeLiveForkTests(unittest.TestCase):
         a.response(f2)
         a.done()
         # original byte-for-byte unchanged
-        self.assertEqual(open(self.src, "rb").read(), self.before)
-        raw = [json.loads(l) for l in open(self.child).read().splitlines() if l.strip()]
+        self.assertEqual(Path(self.src).read_bytes(), self.before)
+        raw = [json.loads(l) for l in Path(self.child).read_text(encoding="utf-8").splitlines() if l.strip()]
         self.assertEqual([r["seq"] for r in raw], list(range(len(raw))))   # ordered sequence
         resp = [r for r in raw if r["phase"] == "response"]
         statuses = [(r.get("response") or {}).get("status") for r in resp]
@@ -93,11 +94,11 @@ class NativeLiveForkTests(unittest.TestCase):
             s2 = w.write_request(kind="http", method="GET", url=L1, body=None, step=2)
             w.write_response(parent_seq=s2, kind="http", status=200, body=b"b", step=2)
         a = NativeLiveForkAddon(p, at=2, child_wal=os.path.join(self.tmp, "c.wal"))
-        before = open(p, "rb").read()
+        before = Path(p).read_bytes()
         flow = FakeFlow(TRIG)
         with self.assertRaises(ConnectionReset):
             a.request(flow)
-        self.assertEqual(open(p, "rb").read(), before)   # original unchanged
+        self.assertEqual(Path(p).read_bytes(), before)   # original unchanged
         self.assertFalse(os.path.lexists(os.path.join(self.tmp, "c.wal")))  # partial child cleaned
         self.assertTrue(flow.killed)                     # mitmproxy forwarding prevented; no fake success
         self.assertIsNone(flow.response)                 # no synthetic success response
@@ -140,7 +141,7 @@ class NativeLiveForkTests(unittest.TestCase):
             w.write_response(parent_seq=s2, kind="http", status=200, body=b"1", step=2)
             s3 = w.write_request(kind="http", method="GET", url=L2, body=None, step=3)
             w.write_response(parent_seq=s3, kind="http", status=200, body=b"2", step=3)
-        before = open(p, "rb").read()
+        before = Path(p).read_bytes()
         a = NativeLiveForkAddon(p, at=1, child_wal=src_child, trigger_url_substring="/trigger")
         def live(url, *, status=200, body=b"x", error=None):
             f = FakeFlow(url, error=error)
@@ -156,7 +157,7 @@ class NativeLiveForkTests(unittest.TestCase):
         live(L1, error="boom")                                       # failed/interrupted flow
         live(L2, body=b"y")                                         # retry after failure
         a.done()
-        raw = [json.loads(l) for l in open(src_child).read().splitlines() if l.strip()]
+        raw = [json.loads(l) for l in Path(src_child).read_text(encoding="utf-8").splitlines() if l.strip()]
         reqs = [r for r in raw if r["phase"] == "request"]
         steps = [r["step"] for r in reqs]
         # deterministic; Step N (==at==1) then live N+1,N+2,... ; no collision; seq ordered
@@ -168,7 +169,7 @@ class NativeLiveForkTests(unittest.TestCase):
         self.assertEqual(seqs, sorted(seqs))
         self.assertEqual(seqs, list(range(len(seqs))))
         # original unchanged
-        self.assertEqual(open(p, "rb").read(), before)
+        self.assertEqual(Path(p).read_bytes(), before)
         # child replays in expected order
         from cassetteagent.wal import read_records, pair_calls
         calls = pair_calls(list(read_records(src_child)))
@@ -318,8 +319,8 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
         self.assertEqual(s_trig, 200, logtail())
         self.assertEqual(s2, 200, logtail())
         self.assertTrue(os.path.exists(child), logtail())
-        self.assertEqual(open(src, "rb").read(), before)   # original WAL byte-identical
-        raw = [json.loads(l) for l in open(child).read().splitlines() if l.strip()]
+        self.assertEqual(Path(src).read_bytes(), before)   # original WAL byte-identical
+        raw = [json.loads(l) for l in Path(child).read_text(encoding="utf-8").splitlines() if l.strip()]
         self.assertGreaterEqual(len(raw), 4)               # step N + at least 2 live request/response pairs
         self.assertIn("forked_from", raw[0])
         self.assertGreaterEqual(hits["n"], 2)              # native upstream hits

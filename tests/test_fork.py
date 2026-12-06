@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.fork import ConnectionReset, Divergence, ForkedReplayer, fork
 from cassetteagent.proxy import _EventWalWriter
@@ -35,12 +36,12 @@ class ForkTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_forked_from_and_wal_sha256_verify_and_immutable(self) -> None:
-        before = open(self.path, "rb").read()
+        before = Path(self.path).read_bytes()
         fr = fork(self.path, at=3)
         self.assertEqual(fr.forked_from.step, 3)
         self.assertEqual(len(fr.forked_from.wal_sha256), 64)
         self.assertEqual(fr.forked_from.event_id, "e2")
-        self.assertEqual(open(self.path, "rb").read(), before)  # original WAL immutable
+        self.assertEqual(Path(self.path).read_bytes(), before)  # original WAL immutable
         with self.assertRaises(Divergence):
             ForkedReplayer(self.path, at=3, wal_sha256="0" * 64)
 

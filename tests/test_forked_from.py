@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.fork import ForkedReplayer, ForkedFrom
 from cassetteagent.forked_from import (
@@ -37,7 +38,7 @@ class ForkedFromTests(unittest.TestCase):
 
     def test_sidecar_and_in_band_and_verify(self) -> None:
         fr = ForkedReplayer(self.wal, at=1)
-        src_before = open(self.wal, "rb").read()
+        src_before = Path(self.wal).read_bytes()
         out = os.path.join(self.dir, "child")
         sidecar = write_forked_from(fr.forked_from, out)
         self.assertEqual(os.path.basename(sidecar), SIDECAR_NAME)
@@ -48,14 +49,14 @@ class ForkedFromTests(unittest.TestCase):
         self.assertTrue(verify_forked_from(fr.forked_from, self.wal))
         self.assertFalse(verify_forked_from(fr.forked_from, self.wal + ".x" if False else self.wal) is False)  # true
         # original source untouched
-        self.assertEqual(open(self.wal, "rb").read(), src_before)
+        self.assertEqual(Path(self.wal).read_bytes(), src_before)
         # in-band on a CHILD copy; original not touched
         child = os.path.join(out, "child.wal")
         with open(child, "wb") as fh:
             fh.write(src_before)
         add_forked_from_in_band(child, fr.forked_from)
-        self.assertEqual(open(self.wal, "rb").read(), src_before)
-        first_req = json.loads(open(child, encoding="utf-8").read().splitlines()[0])
+        self.assertEqual(Path(self.wal).read_bytes(), src_before)
+        first_req = json.loads(Path(child).read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual(first_req["forked_from"]["wal_sha256"], fr.wal_sha256)
         self.assertEqual(first_req["forked_from"]["step"], 1)
 
@@ -74,15 +75,15 @@ class C241HardenedTests(unittest.TestCase):
         self.assertEqual(read_sidecar(os.path.join(out,"fork.wal.forked_from.json")),d)
         self.assertFalse([x for x in os.listdir(out) if x.startswith(".forked_from-")])
     def test_original_wal_not_modifiable(self):
-        fr=ForkedReplayer(self.wal,at=1); before=open(self.wal,'rb').read()
+        fr=ForkedReplayer(self.wal,at=1); before=Path(self.wal).read_bytes()
         with self.assertRaises(ValueError):
             add_forked_from_in_band(self.wal, fr.forked_from, original_wal=self.wal)
-        self.assertEqual(open(self.wal,'rb').read(), before)
+        self.assertEqual(Path(self.wal).read_bytes(), before)
     def test_duplicate_insertion_rejected(self):
-        fr=ForkedReplayer(self.wal,at=1); child=os.path.join(self.dir,"child.wal"); open(child,'wb').write(open(self.wal,'rb').read())
+        fr=ForkedReplayer(self.wal,at=1); child=os.path.join(self.dir,"child.wal"); Path(child).write_bytes(Path(self.wal).read_bytes())
         add_forked_from_in_band(child, fr.forked_from, original_wal=self.wal)
         with self.assertRaises(ValueError): add_forked_from_in_band(child, fr.forked_from, original_wal=self.wal)
     def test_read_sidecar_malformed(self):
         out=os.path.join(self.dir,"m"); os.makedirs(out); p=os.path.join(out,"fork.wal.forked_from.json")
-        open(p,'w').write('{"wal_sha256":"x","step":0}')
+        Path(p).write_text('{"wal_sha256":"x","step":0}', encoding="utf-8")
         with self.assertRaises(ValueError): read_sidecar(out)

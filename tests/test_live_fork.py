@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.fork import ConnectionReset
 from cassetteagent.live_fork import LiveResponse, live_fork
@@ -32,7 +33,7 @@ class LiveForkTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.src = os.path.join(self.tmp, "src.wal")
         _build_source(self.src)
-        self.src_bytes = open(self.src, "rb").read()
+        self.src_bytes = Path(self.src).read_bytes()
 
     @unittest.skipIf(os.name == "nt", "workspace snapshot/restore requires POSIX O_NOFOLLOW/O_DIRECTORY")
     def test_boundary_live_request_workspace_metadata_original_unchanged(self) -> None:
@@ -69,9 +70,9 @@ class LiveForkTests(unittest.TestCase):
         self.assertEqual(res.forked_from["step"], 1)
         # original byte-for-byte unchanged
         self.assertTrue(res.original_unchanged)
-        self.assertEqual(open(self.src, "rb").read(), self.src_bytes)
+        self.assertEqual(Path(self.src).read_bytes(), self.src_bytes)
         # child WAL has in-band forked_from on first request + sidecar
-        lines = [json.loads(l) for l in open(child) if l.strip()]
+        lines = [json.loads(l) for l in Path(child).read_text(encoding="utf-8").splitlines() if l.strip()]
         self.assertIn("forked_from", lines[0])
         self.assertEqual(lines[0]["forked_from"]["wal_sha256"], res.forked_from["wal_sha256"])
         self.assertTrue(os.path.exists(res.sidecar))
@@ -144,7 +145,7 @@ class LiveForkTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             live_fork(self.src, at=1, upstream=boom, child_wal=child)
         self.assertFalse(os.path.lexists(child))
-        self.assertEqual(open(self.src, "rb").read(), self.src_bytes)  # original unchanged
+        self.assertEqual(Path(self.src).read_bytes(), self.src_bytes)  # original unchanged
 
 
 
@@ -155,11 +156,11 @@ class OExclHardeningTests(unittest.TestCase):
         child = os.path.join(tmp, "child.wal")
         with open(child, "wb") as fh:
             fh.write(b"PREEXISTING")
-        before_src = open(src, "rb").read()
+        before_src = Path(src).read_bytes()
         with self.assertRaises(Exception):
             live_fork(src, at=1, upstream=lambda *x: LiveResponse(200, {}, b"x"), child_wal=child)
-        self.assertEqual(open(child, "rb").read(), b"PREEXISTING")   # not overwritten/truncated
-        self.assertEqual(open(src, "rb").read(), before_src)         # original unchanged
+        self.assertEqual(Path(child).read_bytes(), b"PREEXISTING")   # not overwritten/truncated
+        self.assertEqual(Path(src).read_bytes(), before_src)         # original unchanged
         self.assertFalse(os.path.lexists(os.path.join(tmp, "fork.wal.forked_from.json")))  # no orphan sidecar
 
     def test_concurrent_creation_does_not_clobber_and_cleans_own_tmp(self) -> None:
@@ -170,7 +171,7 @@ class OExclHardeningTests(unittest.TestCase):
         with open(dst, "wb") as fh: fh.write(b"KEEP")   # concurrent creation before atomic create
         with self.assertRaises(Exception):
             _atomic_create_no_overwrite(t, dst)
-        self.assertEqual(open(dst, "rb").read(), b"KEEP")  # no clobber
+        self.assertEqual(Path(dst).read_bytes(), b"KEEP")  # no clobber
         self.assertFalse(os.path.lexists(t))                # only our tmp removed
 
     def test_real_concurrent_creation_one_winner_no_clobber(self) -> None:
@@ -178,7 +179,7 @@ class OExclHardeningTests(unittest.TestCase):
         from cassetteagent.live_fork import _atomic_create_no_overwrite
         tmp = tempfile.mkdtemp(); dst = os.path.join(tmp, "dst.wal")
         t1 = os.path.join(tmp, "t1"); t2 = os.path.join(tmp, "t2")
-        open(t1, "wb").write(b"A"); open(t2, "wb").write(b"B")
+        Path(t1).write_bytes(b"A"); Path(t2).write_bytes(b"B")
         results = []; barrier = threading.Barrier(2)
         def worker(t, payload):
             barrier.wait()                              # synchronize simultaneous competing creation
@@ -189,7 +190,7 @@ class OExclHardeningTests(unittest.TestCase):
         th = [threading.Thread(target=worker, args=(t1, b"A")), threading.Thread(target=worker, args=(t2, b"B"))]
         [x.start() for x in th]; [x.join() for x in th]
         self.assertEqual(sorted(results), ["fail", "ok"])          # exactly one success, one failure
-        payload = open(dst, "rb").read()
+        payload = Path(dst).read_bytes()
         self.assertIn(payload, (b"A", b"B"))                      # complete winning payload, no clobber
         self.assertNotEqual(payload, b"")
 
@@ -197,11 +198,11 @@ class OExclHardeningTests(unittest.TestCase):
         from unittest import mock
         from cassetteagent.live_fork import _atomic_create_no_overwrite
         tmp = tempfile.mkdtemp(); t = os.path.join(tmp, "t"); dst = os.path.join(tmp, "dst")
-        open(t, "wb").write(b"NEW"); open(dst, "wb").write(b"OTHER-WINNER")   # another writer owns dst
+        Path(t).write_bytes(b"NEW"); Path(dst).write_bytes(b"OTHER-WINNER")   # another writer owns dst
         with mock.patch.object(os, "link", side_effect=NotImplementedError("unsupported")):
             with self.assertRaises(Exception):
                 _atomic_create_no_overwrite(t, dst)               # recognized hard-link-unsupported -> O_EXCL fallback
-        self.assertEqual(open(dst, "rb").read(), b"OTHER-WINNER")  # NOT unlinked/deleted
+        self.assertEqual(Path(dst).read_bytes(), b"OTHER-WINNER")  # NOT unlinked/deleted
         self.assertFalse(os.path.lexists(t))                       # own tmp cleaned
 
     def test_fallback_fdopen_failure_cleans_only_own_destination(self) -> None:
@@ -219,11 +220,11 @@ class OExclHardeningTests(unittest.TestCase):
 
     def test_failure_cleanup_does_not_delete_preexisting(self) -> None:
         tmp = tempfile.mkdtemp(); src = os.path.join(tmp, "s.wal"); _build_source(src)
-        child = os.path.join(tmp, "child.wal"); open(child, "wb").write(b"KEEP")
+        child = os.path.join(tmp, "child.wal"); Path(child).write_bytes(b"KEEP")
         def boom(*x): raise RuntimeError("upstream boom")
         with self.assertRaises(Exception):
             live_fork(src, at=1, upstream=boom, child_wal=child)
-        self.assertEqual(open(child, "rb").read(), b"KEEP")  # pre-existing preserved on failure
+        self.assertEqual(Path(child).read_bytes(), b"KEEP")  # pre-existing preserved on failure
 
 if __name__ == "__main__":
     unittest.main()

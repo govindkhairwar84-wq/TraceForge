@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 
-def _read(p): return open(p, encoding="utf-8").read()
+def _read(p): return Path(p).read_text(encoding="utf-8")
 
 
 class LinuxBaselineTests(unittest.TestCase):

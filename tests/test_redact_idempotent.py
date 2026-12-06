@@ -8,12 +8,13 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.wal import WalWriter
 
 
 def _read_req(p: str) -> dict:
-    return json.loads(open(p).read().splitlines()[0])["request"]["headers"]
+    return json.loads(Path(p).read_text(encoding="utf-8").splitlines()[0])["request"]["headers"]
 
 
 class RedactIdempotentTests(unittest.TestCase):

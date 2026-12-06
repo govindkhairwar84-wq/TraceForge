@@ -258,7 +258,7 @@ class BinaryBodyTests(TmpCase):
 class RedactionTests(TmpCase):
     def test_sensitive_headers_redacted_request_and_response(self) -> None:
         secret = "Bearer supersecret-token-123"
-        api_key = "sk-ant-secret-XYZ"
+        api_key = "FAKE-CREDENTIAL-NOT-REAL"  # synthetic test value, not a real key
         cookie = "session=topsecret; other=1"
         rec = self.recorder()
         rec.request(make_flow(

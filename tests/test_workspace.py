@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.workspace import restore_snapshot, snapshot_workspace, tree_sha256
 
@@ -254,10 +255,10 @@ class P1SymlinkSafetyTests(unittest.TestCase):
             os.symlink(os.path.join(src, "a.txt"), os.path.join(src, "internal"))
             dest = os.path.join(d, "snap")
             before_src = tree_sha256.__wrapped__(src) if hasattr(tree_sha256, "__wrapped__") else None
-            src_before = open(os.path.join(src, "a.txt")).read()
+            src_before = Path(os.path.join(src, "a.txt")).read_text(encoding="utf-8")
             with self.assertRaises(UnsafePath):
                 snapshot_workspace(src, dest)
-            self.assertEqual(open(os.path.join(src, "a.txt")).read(), src_before)  # source unchanged
+            self.assertEqual(Path(os.path.join(src, "a.txt")).read_text(encoding="utf-8"), src_before)  # source unchanged
             self.assertFalse(os.path.exists(dest))                                # dest not created
             self.assertTrue(os.path.islink(os.path.join(src, "internal")))
 

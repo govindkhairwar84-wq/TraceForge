@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.proxy import redact_headers
 from cassetteagent.wal import WalWriter, match_key, read_records, sha256_hex
@@ -21,7 +22,7 @@ class BodyRedactionAuditTests(unittest.TestCase):
         tmp = tempfile.mkdtemp(); p = os.path.join(tmp, "x.wal")
         with WalWriter(p, run_id="r") as w:
             w.write_request(kind="http", method="POST", url="https://x", body=body, headers=headers or {})
-        return [json.loads(l) for l in open(p).read().splitlines() if l.strip()]
+        return [json.loads(l) for l in Path(p).read_text(encoding="utf-8").splitlines() if l.strip()]
 
     def test_json_body_credentials_recorded_raw(self) -> None:
         body = json.dumps({"api_key": FAKE, "password": FAKE, "nested": {"access_token": FAKE, "a": [{"secret": FAKE}]}}).encode()

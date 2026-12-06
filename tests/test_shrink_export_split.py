@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.replay import Replayer
 from cassetteagent.shrink_export import export_regression
@@ -24,7 +25,7 @@ def _call(req_body=b"req-body", resp_body=b"resp-body"):
 def _export(call, **kw):
     tmp = tempfile.mkdtemp(); out = os.path.join(tmp, "r.wal")
     meta = export_regression([call], lambda cs: True, out, **kw)
-    return out, meta, open(out, "rb").read()
+    return out, meta, Path(out).read_bytes()
 
 
 class SplitBodyFlagsTests(unittest.TestCase):

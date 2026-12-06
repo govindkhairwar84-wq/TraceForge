@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from cassetteagent.live_fork import LiveResponse
 from cassetteagent.live_fork_mitm import LiveForkAddon
@@ -33,7 +34,7 @@ class LiveForkAddonTests(unittest.TestCase):
     def test_triggers_once_and_does_not_crash(self) -> None:
         tmp = tempfile.mkdtemp()
         src = os.path.join(tmp, "s.wal"); _src(src)
-        before = open(src, "rb").read()
+        before = Path(src).read_bytes()
         child = os.path.join(tmp, "child.wal")
         called = []
         def upstream(method, url, headers, body):
@@ -45,7 +46,7 @@ class LiveForkAddonTests(unittest.TestCase):
         assert a.result is not None
         self.assertEqual(a.result.live_calls, 1)
         self.assertTrue(a.result.original_unchanged)
-        self.assertEqual(open(src, "rb").read(), before)  # original WAL unchanged
+        self.assertEqual(Path(src).read_bytes(), before)  # original WAL unchanged
         n = len(called)
         a.request(FakeFlow(URL1))  # no second trigger
         self.assertEqual(len(called), n)

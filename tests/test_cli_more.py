@@ -69,7 +69,8 @@ class CliMoreTests(unittest.TestCase):
         script = os.path.join(self.dir, "oracle.py")
         with open(script, "w") as fh:
             fh.write("import sys\n"
-                     "text = open(sys.argv[1], encoding='utf-8').read()\n"
+                     "from pathlib import Path\n"
+                     "text = Path(sys.argv[1]).read_text(encoding='utf-8')\n"
                      "sys.exit(1 if 'FAIL-MARKER' in text else 0)\n")
         out = os.path.join(self.dir, "shrunk.wal")
         stdout = io.StringIO()
