@@ -29,15 +29,20 @@ DEFAULT_SENSITIVE_HEADERS: frozenset[str] = frozenset({
     "secret",
     "x-amz-security-token",
     "x-amz-signature",
+    "ocp-apim-subscription-key",
+    "x-subscription-key",
+    "x-auth-key",
     "session",
     "sessionid",
     "token",
 })
 
 # substrings that mark a header sensitive even if not in the explicit set
+# ("auth" catches x-auth-key and friends; "-key" catches subscription-key etc.)
 _SENSITIVE_SUBSTRINGS: tuple[str, ...] = (
     "api-key", "apikey", "secret", "token", "authorization", "cookie",
     "session", "password", "credential", "csrf", "xsrf", "api_key",
+    "auth", "-key",
 )
 
 # --------------------------------------------------------------------------- #
@@ -99,6 +104,11 @@ def _is_sensitive(name: str, sensitive_headers: Iterable[str]) -> bool:
     sensitive = {s.lower() for s in sensitive_headers}
     if n in sensitive or n_norm in sensitive:
         return True
+    if n_norm == "idempotency-key":
+        # Deduplication token, not a credential: CassetteAgent adds it to
+        # live-fork requests itself, and the recorded value must stay
+        # visible for audit/replay even though it ends in "-key".
+        return False
     return any(sub in n_norm for sub in _SENSITIVE_SUBSTRINGS)
 
 

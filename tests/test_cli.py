@@ -69,7 +69,7 @@ class CliTests(unittest.TestCase):
         with redirect_stdout(out), self.assertRaises(SystemExit) as cm:
             main(["--version"])
         self.assertEqual(cm.exception.code, 0)
-        self.assertIn("cassetteagent 0.1.0", out.getvalue())
+        self.assertIn("cassetteagent 0.1.2", out.getvalue())
 
     def test_inspect_summary_never_prints_bodies_or_header_values(self) -> None:
         out = io.StringIO()

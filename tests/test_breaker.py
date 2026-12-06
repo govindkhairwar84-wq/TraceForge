@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from cassetteagent.breaker import CircuitBreaker, CircuitBreakerHook, CircuitOpen, TokenBurn
+from cassetteagent.breaker import CircuitBreaker, CircuitBreakerHook, CircuitOpen, TokenBurn, _response_tokens, _tokens
 from cassetteagent.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 
@@ -33,6 +33,13 @@ class BreakerTests(unittest.TestCase):
         with self.assertRaises(TokenBurn):
             b.check([failing(0, body="x" * 100, status=200)])
         self.assertTrue(b.frozen)
+
+    def test_token_estimate_uses_utf8_bytes(self):
+        # "é" is 2 UTF-8 bytes: request 4 chars = 8 bytes -> 2 tokens
+        # (response body "e" in failing() contributes 0). Code-point count
+        # would give 1 token here.
+        self.assertEqual(_tokens(failing(0, body="é" * 4, status=200)), 2)
+        self.assertEqual(_response_tokens("é" * 8), 4)
 
     def test_reset(self):
         b = CircuitBreaker(repeat=2)

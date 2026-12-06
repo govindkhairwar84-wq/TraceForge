@@ -11,7 +11,8 @@
 python3 -m unittest discover -s tests -t .
 ```
 
-The proxy smoke test needs `mitmdump` and `openssl`:
+The proxy smoke test needs `mitmdump` (and `openssl` or Python
+`cryptography` for its dummy certificate):
 
 ```bash
 bash smoke.sh
@@ -26,6 +27,15 @@ unsupported platforms; see the README Platforms table.
 - Use a descriptive branch, for example `fix/replay-timeout`,
   `docs/providers`, or `overnight/big-1`.
 - Open a pull request against `main` and let CI run.
+
+## Testing with your own provider API key
+
+CassetteAgent is provider-agnostic and stores no provider key of its own.
+If you test it with your own key, follow the
+[provider guide](docs/PROVIDERS.md): put the key only in a request header
+(bodies and URL query strings are recorded as-is), never commit or share
+`.wal` files, and report results with the "Provider / API-key test
+report" issue template using sanitized output only.
 
 ## Changes
 

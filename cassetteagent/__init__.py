@@ -26,7 +26,7 @@ from .wal import (
 )
 from .replay import ReplayedResponse, ReplayMiss, Replayer, RecordedError
 
-__version__ = "0.1.0"
+__version__ = "0.1.2"
 
 __all__ = [
     "KINDS",

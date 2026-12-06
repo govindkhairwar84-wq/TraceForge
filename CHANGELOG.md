@@ -1,7 +1,18 @@
 # Changelog
 
-## Unreleased
+## v0.1.2
 
+- API-key safety for developers using their own provider keys: header
+  redaction now also covers `auth`-style and `-key` header names (e.g.
+  `x-auth-key`, Azure `Ocp-Apim-Subscription-Key`), on top of the existing
+  provider header styles. (`Idempotency-Key` itself is exempted — it is a
+  deduplication token CassetteAgent adds to live requests, not a
+  credential, and its recorded value must stay visible.) The provider guide now documents safe key
+  placement per provider and sanitized result reporting, and a
+  "Provider / API-key test report" issue template collects developer
+  test results without ever asking for a real key.
+- Token-budget estimation now counts UTF-8 bytes instead of Unicode code
+  points (still an estimate; real `usage` values are still preferred).
 - Live fork now adds a deterministic `Idempotency-Key` header to live
   requests with side-effect-capable methods (both injected-upstream and
   native mitmproxy paths; caller-supplied keys preserved, safe methods

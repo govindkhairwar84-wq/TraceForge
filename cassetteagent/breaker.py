@@ -23,13 +23,13 @@ class TokenBurn(Exception):
 
 
 def _tokens(call: WalCall) -> int:
-    """Token count: request chars/4 estimate + response tokens.
+    """Token count: request UTF-8 bytes/4 estimate + response tokens.
 
-    Response: prefer real `usage` from JSON / SSE; fallback to len//4 estimate; never raises.
-    Request body remains conservative `len//4` estimate. Not authoritative.
+    Response: prefer real `usage` from JSON / SSE; fallback to bytes//4 estimate; never raises.
+    Request body remains conservative `bytes//4` estimate. Not authoritative.
     """
     req = call.request.request
-    n = len(req.body or "") // 4
+    n = len((req.body or "").encode("utf-8")) // 4
     rec = call.response
     if rec is not None and rec.response is not None and rec.response.body:
         n += _response_tokens(rec.response.body)
@@ -38,7 +38,7 @@ def _tokens(call: WalCall) -> int:
 
 def _response_tokens(body: str) -> int:
     """Response tokens from real usage if present (OpenAI total_tokens / Anthropic in+out / SSE last usage),
-    else len//4 estimate. No exception."""
+    else bytes//4 estimate. No exception."""
     try:
         # SSE stream: scan `data: {...}` lines (skip `data: [DONE]`); take last JSON that has `usage`.
         if body.lstrip().startswith("data:") or "\ndata:" in body or body.lstrip().startswith("event:"):
@@ -55,7 +55,7 @@ def _response_tokens(body: str) -> int:
                 return u
     except Exception:
         pass
-    return len(body) // 4
+    return len(body.encode("utf-8")) // 4
 
 
 def _usage_objects(data: Any) -> list[dict]:

@@ -1,0 +1,67 @@
+name: Provider / API-key test report
+description: Report testing CassetteAgent with your own provider API key
+title: "[provider] <provider-name>: <short result>"
+labels: ["provider-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing with your own key. **Never paste a real API key,
+        WAL file, request/response bodies, or header values here** — use
+        synthetic placeholders such as `FAKE-CREDENTIAL-NOT-REAL`.
+        Sanitized `smoke_report.txt` / `preflight_report.txt` output and
+        `cassetteagent inspect` output are safe to share.
+  - type: input
+    id: provider
+    attributes:
+      label: Provider
+      description: e.g. Anthropic, OpenAI, Gemini, Ollama, Azure OpenAI, other OpenAI-compatible
+      placeholder: Anthropic
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS and Python version used for the test
+      placeholder: Ubuntu 24.04, Python 3.12
+    validations:
+      required: true
+  - type: dropdown
+    id: key-placement
+    attributes:
+      label: Where did you put your API key?
+      description: Header name only — never the value. Headers are redacted in the WAL; bodies and URL query strings are not.
+      options:
+        - Header (Authorization / x-api-key / X-Goog-Api-Key / api-key / subscription key)
+        - URL query parameter (e.g. ?key=...)
+        - Request body (not recommended — recorded raw)
+        - No key (local provider such as Ollama)
+    validations:
+      required: true
+  - type: checkboxes
+    id: traffic-shape
+    attributes:
+      label: Traffic shape tested
+      options:
+        - label: Non-streaming request recorded and replayed
+        - label: Streaming (SSE) request recorded and replayed
+        - label: Compressed response (gzip/brotli)
+        - label: Key checked absent from the WAL (`inspect` / grep with a fake value)
+  - type: textarea
+    id: result
+    attributes:
+      label: Result
+      description: What worked, what failed, and the exact point of failure (no keys, bodies, or header values).
+      placeholder: |
+        Record: PASS/FAIL — …
+        Replay (offline): PASS/FAIL — …
+        Notes: …
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence (optional)
+      description: Paste smoke/preflight report or inspect output only. Remove any key, body, or header value first.
+      render: text

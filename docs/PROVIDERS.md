@@ -35,10 +35,12 @@ No provider below is claimed supported beyond what was actually tested.
 ## Gemini
 
 - Host: `generativelanguage.googleapis.com`.
-- Client: set the Gemini endpoint/base URL to the proxy; keep the API key in
-  its normal header or query parameter.
-- Status: **unverified**. Note that a key in the URL query string is part of the
-  recorded URL, not a header, so it is not redacted.
+- Client: set the Gemini endpoint/base URL to the proxy; prefer the
+  `X-Goog-Api-Key` header over a query parameter.
+- Status: **unverified**. Note that a key in the URL query string (e.g.
+  `?key=...`) is part of the recorded URL, not a header, so it is **not**
+  redacted. Use the header form so the key is redacted like other
+  sensitive headers.
 
 ## Ollama
 
@@ -46,6 +48,41 @@ No provider below is claimed supported beyond what was actually tested.
 - Client: set the Ollama base URL to the proxy; no API key is normally needed.
 - `unset NO_PROXY no_proxy`, otherwise localhost bypasses the proxy.
 - Status: **unverified** by a real-traffic test.
+
+## Testing with your own API key (bring your own key)
+
+CassetteAgent cannot be tested against every provider — that testing is
+left to developers using their own keys. To avoid key problems:
+
+1. Put your key **only** in the client's normal request header (below).
+   CassetteAgent stores no provider key of its own, and sensitive headers
+   (`Authorization`, `x-api-key`, `X-Goog-Api-Key`, `api-key`, tokens,
+   cookies, subscription keys, ...) are redacted in the WAL.
+2. **Never** put a key in a request body, and prefer headers over URL
+   query parameters: bodies are recorded raw and URLs are recorded
+   as-is, so neither is redacted.
+3. Treat `.wal` files like password files: never commit or share them.
+4. Share only sanitized output when reporting results — the smoke and
+   preflight reports (`smoke_report.txt`, `preflight_report.txt`),
+   `cassetteagent inspect` output, status codes, and chunk counts.
+   Never share a `.wal` file, request/response bodies, header values,
+   or the key itself; use synthetic placeholders instead.
+
+Typical key header by provider style:
+
+| Provider style | Key header (redacted automatically) |
+|---|---|
+| OpenAI / OpenAI-compatible / NVIDIA | `Authorization: Bearer <key>` |
+| Anthropic | `x-api-key: <key>` (plus `anthropic-version`, kept as-is) |
+| Gemini | `X-Goog-Api-Key: <key>` (preferred over `?key=` query) |
+| Azure OpenAI / APIM | `api-key: <key>` or `Ocp-Apim-Subscription-Key: <key>` |
+| Ollama (local) | usually no key |
+
+When you test a provider, please open an issue with the
+"Provider / API-key test report" template: provider, platform and
+Python version, key placement (header name only — never the value),
+streaming/compressed or not, and the sanitized result. We update the
+verified list from developer reports like these.
 
 ## What is verified
 

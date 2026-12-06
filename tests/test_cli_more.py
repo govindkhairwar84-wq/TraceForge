@@ -132,7 +132,7 @@ class CliMoreTests(unittest.TestCase):
                 with redirect_stdout(out), self.assertRaises(SystemExit) as cm:
                     main([sub, "--version"])
                 self.assertEqual(cm.exception.code, 0)
-                self.assertIn("cassetteagent 0.1.0", out.getvalue())
+                self.assertIn("cassetteagent 0.1.2", out.getvalue())
 
 
 if __name__ == "__main__":

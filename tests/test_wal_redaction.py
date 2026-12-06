@@ -30,6 +30,21 @@ class WalWriterHeaderRedactionTests(unittest.TestCase):
                      response_headers={"set-cookie": "k=" + FAKE, "x-secret": FAKE})
         self.assertNotIn(FAKE.encode(), raw)
 
+    def test_provider_key_header_styles_redacted(self) -> None:
+        # Developers may use any provider key header style; none may reach the WAL.
+        raw = _write({
+            "Ocp-Apim-Subscription-Key": FAKE,   # Azure APIM
+            "X-Auth-Key": FAKE,                  # generic auth-key providers
+            "X-Goog-Api-Key": FAKE,              # Google / Gemini header style
+            "x-rapidapi-key": FAKE,              # RapidAPI
+            "Anthropic-Version": "2023-06-01",   # not a secret: preserved
+            "Content-Type": "application/json",
+        })
+        self.assertNotIn(FAKE.encode(), raw)
+        req = json.loads(raw.decode().splitlines()[0])["request"]
+        self.assertEqual(req["headers"].get("Anthropic-Version"), "2023-06-01")
+        self.assertEqual(req["headers"].get("Content-Type"), "application/json")
+
     def test_normal_header_unchanged(self) -> None:
         raw = _write({"Content-Type": "application/json", "X-Foo": "bar"}, body=b"")
         req = json.loads(raw.decode().splitlines()[0])["request"]
