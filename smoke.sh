@@ -5,7 +5,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WAL="${CASSETTEAGENT_WAL:-${AGENTCASSETTE_WAL:-${TRACEFORGE_WAL:-${WAL:-${TMPDIR:-/tmp}/cassetteagent-smoke.wal}}}}}"  # old names deprecated
+WAL="${CASSETTEAGENT_WAL:-${AGENTCASSETTE_WAL:-${TRACEFORGE_WAL:-${WAL:-${TMPDIR:-/tmp}/cassetteagent-smoke.wal}}}}"  # old names deprecated
 REPORT="${REPORT:-smoke_report.txt}"
 PROXY_PORT="${PROXY_PORT:-8080}"
 SERVER_PORT="${SERVER_PORT:-18000}"        # plain HTTP dummy
