@@ -312,7 +312,7 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
         with open(log_path, "wb") as log:
             proc = subprocess.Popen([MITMDUMP, "-s", entry, "--listen-host", "127.0.0.1", "--listen-port", str(proxy_port)],
                                     stdout=log, stderr=log, env=env,
-                                    creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+                                    creationflags=(getattr(subprocess, "CREATE_NEW_CONSOLE", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)))
 
         def logtail() -> str:
             try:
