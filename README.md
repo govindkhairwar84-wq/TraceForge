@@ -62,14 +62,16 @@ green matrix does not by itself claim provider compatibility.
 
 ## Quickstart: record
 
-Needs Python 3.11+ and `mitmproxy`.
+Needs Python 3.11+ and the proxy extra (`mitmproxy`).
 
 ```bash
-pip install mitmproxy
-export TRACEFORGE_WAL=run.wal
-export TRACEFORGE_ALLOWED_HOSTS=api.example.com   # only these hosts are recorded
-mitmdump -s traceforge/mitm_entry.py -p 8080 &
+pip install -e '.[proxy]'
+tf record --wal run.wal --hosts api.example.com
 ```
+
+`tf record` starts `mitmdump` with the TraceForge entry point and sets
+`TRACEFORGE_WAL` / `TRACEFORGE_ALLOWED_HOSTS` for you. Add `--port 8080` to
+change the listen port.
 
 Point your client at the proxy and trust the mitmproxy CA:
 
