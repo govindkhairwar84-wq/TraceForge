@@ -1,9 +1,9 @@
-"""Tests for agentcassette.ddmin — classic delta debugging. Synthetic; no network; no mitmproxy."""
+"""Tests for cassetteagent.ddmin — classic delta debugging. Synthetic; no network; no mitmproxy."""
 from __future__ import annotations
 
 import unittest
 
-from agentcassette.ddmin import ddmin
+from cassetteagent.ddmin import ddmin
 
 
 def steps50() -> list[int]:

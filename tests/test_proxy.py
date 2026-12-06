@@ -1,4 +1,4 @@
-"""Tests for agentcassette.proxy — mitmproxy addon recording HTTP exchanges into a WAL.
+"""Tests for cassetteagent.proxy — mitmproxy addon recording HTTP exchanges into a WAL.
 
 Synthetic mitmproxy-style flows; no mitmproxy install required; no external API calls.
 """
@@ -12,15 +12,15 @@ import unittest
 from dataclasses import dataclass, field
 from typing import Any
 
-from agentcassette.proxy import (
+from cassetteagent.proxy import (
     DEFAULT_REDACTED_VALUE,
-    AgentCassetteRecorder,
+    CassetteAgentRecorder,
     addons,
     classify_kind,
     load,
     redact_headers,
 )
-from agentcassette.wal import load_calls, read_records, sha256_hex
+from cassetteagent.wal import load_calls, read_records, sha256_hex
 
 ALLOWED = "api.anthropic.com"
 URL = "https://api.anthropic.com/v1/messages"
@@ -93,7 +93,7 @@ class TmpCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self._tmp.name, "run.wal")
-        self._recorders: list[AgentCassetteRecorder] = []
+        self._recorders: list[CassetteAgentRecorder] = []
 
     def tearDown(self) -> None:
         for rec in self._recorders:
@@ -103,9 +103,9 @@ class TmpCase(unittest.TestCase):
                 pass
         self._tmp.cleanup()
 
-    def recorder(self, **kw) -> AgentCassetteRecorder:
+    def recorder(self, **kw) -> CassetteAgentRecorder:
         kw.setdefault("allowed_hosts", [ALLOWED])
-        rec = AgentCassetteRecorder(self.path, run_id="test", **kw)
+        rec = CassetteAgentRecorder(self.path, run_id="test", **kw)
         self._recorders.append(rec)
         return rec
 
@@ -326,7 +326,7 @@ class RedactionTests(TmpCase):
 
 class HostAllowlistTests(TmpCase):
     def test_nothing_recorded_by_default(self) -> None:
-        rec = AgentCassetteRecorder(self.path, run_id="t")  # no allowlist, no allow_all
+        rec = CassetteAgentRecorder(self.path, run_id="t")  # no allowlist, no allow_all
         self._recorders.append(rec)
         rec.request(make_flow(url="https://anything.example/x", host="anything.example", with_response=False))
         rec.response(make_flow(url="https://anything.example/x", host="anything.example"))
@@ -368,7 +368,7 @@ class HostAllowlistTests(TmpCase):
         self.assertEqual(len(self.lines()), 1)
 
     def test_allow_all_hosts_flag(self) -> None:
-        rec = AgentCassetteRecorder(self.path, run_id="t", allow_all_hosts=True)
+        rec = CassetteAgentRecorder(self.path, run_id="t", allow_all_hosts=True)
         self._recorders.append(rec)
         rec.request(make_flow(event_id="all", host="anything.example", url="https://anything.example", with_response=False))
         self.assertEqual(len(self.lines()), 1)
@@ -459,7 +459,7 @@ class AddonApiTests(TmpCase):
     def test_hooks_present(self) -> None:
         rec = self.recorder()
         for hook in ("request", "response", "error", "done", "load"):
-            self.assertTrue(callable(getattr(AgentCassetteRecorder, hook, None)) or hook == "load", hook)
+            self.assertTrue(callable(getattr(CassetteAgentRecorder, hook, None)) or hook == "load", hook)
         self.assertTrue(callable(rec.request))
         self.assertTrue(callable(rec.response))
         self.assertTrue(callable(rec.error))
@@ -467,28 +467,28 @@ class AddonApiTests(TmpCase):
     def test_module_addons_and_load(self) -> None:
         # `addons` list + `load(loader)` per mitmproxy addon API
         self.assertIsInstance(addons, list)
-        os.environ["AGENTCASSETTE_WAL"] = self.path
-        os.environ["AGENTCASSETTE_ALLOWED_HOSTS"] = ALLOWED
+        os.environ["CASSETTEAGENT_WAL"] = self.path
+        os.environ["CASSETTEAGENT_ALLOWED_HOSTS"] = ALLOWED
         try:
             before = len(addons)
             load(None)  # mitmproxy calls load(loader)
             self.assertEqual(len(addons), before + 1)
-            self.assertIsInstance(addons[-1], AgentCassetteRecorder)
+            self.assertIsInstance(addons[-1], CassetteAgentRecorder)
             self.assertEqual(addons[-1].allowed_hosts, frozenset({ALLOWED}))
         finally:
-            os.environ.pop("AGENTCASSETTE_WAL", None)
-            os.environ.pop("AGENTCASSETTE_ALLOWED_HOSTS", None)
+            os.environ.pop("CASSETTEAGENT_WAL", None)
+            os.environ.pop("CASSETTEAGENT_ALLOWED_HOSTS", None)
             addons[-1].done()
 
     def test_load_allow_all_env(self) -> None:
-        os.environ["AGENTCASSETTE_WAL"] = self.path
-        os.environ["AGENTCASSETTE_ALLOW_ALL_HOSTS"] = "1"
+        os.environ["CASSETTEAGENT_WAL"] = self.path
+        os.environ["CASSETTEAGENT_ALLOW_ALL_HOSTS"] = "1"
         try:
             load(None)
             self.assertTrue(addons[-1].allow_all_hosts)
         finally:
-            os.environ.pop("AGENTCASSETTE_WAL", None)
-            os.environ.pop("AGENTCASSETTE_ALLOW_ALL_HOSTS", None)
+            os.environ.pop("CASSETTEAGENT_WAL", None)
+            os.environ.pop("CASSETTEAGENT_ALLOW_ALL_HOSTS", None)
             addons[-1].done()
 
     def test_done_closes_wal_and_no_network_needed(self) -> None:

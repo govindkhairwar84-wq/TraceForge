@@ -37,5 +37,5 @@ unsupported platforms; see the README Platforms table.
 
 ## Style
 
-Follow the surrounding code style. AgentCassette uses the standard library test
+Follow the surrounding code style. CassetteAgent uses the standard library test
 runner (`unittest`), not pytest-specific features.

@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-import agentcassette.workspace as ws
-from agentcassette.workspace import (
+import cassetteagent.workspace as ws
+from cassetteagent.workspace import (
     UnsafePath,
     _atomic_replace_dir,
     _read_regular,

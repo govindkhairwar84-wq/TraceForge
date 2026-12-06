@@ -1,4 +1,4 @@
-"""ddmin shrinking for recorded WAL calls. Reuses `agentcassette.ddmin.ddmin` + existing `WalWriter`.
+"""ddmin shrinking for recorded WAL calls. Reuses `cassetteagent.ddmin.ddmin` + existing `WalWriter`.
 
 No new WAL format; no WAL/proxy/replay modification; no network.
 

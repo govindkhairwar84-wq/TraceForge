@@ -1,4 +1,4 @@
-"""agentcassette — AI agent debugging/observability built on a versioned append-only JSONL WAL."""
+"""cassetteagent — AI agent debugging/observability built on a versioned append-only JSONL WAL."""
 
 from __future__ import annotations
 

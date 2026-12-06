@@ -9,8 +9,8 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.fork import ForkedReplayer
-from agentcassette.wal import WalWriter
+from cassetteagent.fork import ForkedReplayer
+from cassetteagent.wal import WalWriter
 
 URL = "https://api.example.com/empty"
 

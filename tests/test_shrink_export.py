@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import os, tempfile, unittest
 
-from agentcassette.shrink_export import export_regression, shrink_to_failing
-from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord, load_calls
+from cassetteagent.shrink_export import export_regression, shrink_to_failing
+from cassetteagent.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord, load_calls
 
 
 def mk(seq, url="https://x"):

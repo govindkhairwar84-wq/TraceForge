@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Live smoke test for AgentCassette component 1. Runs on laptop/VPS or NON-ROOT Termux.
+# Live smoke test for CassetteAgent component 1. Runs on laptop/VPS or NON-ROOT Termux.
 # (needs mitmproxy + openssl). Local dummy server; NO external API calls.
 # On finish writes smoke_report.txt. Exit 0 iff all legs + checks PASS; non-zero otherwise.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WAL="${AGENTCASSETTE_WAL:-${TRACEFORGE_WAL:-${WAL:-${TMPDIR:-/tmp}/agentcassette-smoke.wal}}}"  # TRACEFORGE_WAL deprecated
+WAL="${CASSETTEAGENT_WAL:-${AGENTCASSETTE_WAL:-${TRACEFORGE_WAL:-${WAL:-${TMPDIR:-/tmp}/cassetteagent-smoke.wal}}}}}"  # old names deprecated
 REPORT="${REPORT:-smoke_report.txt}"
 PROXY_PORT="${PROXY_PORT:-8080}"
 SERVER_PORT="${SERVER_PORT:-18000}"        # plain HTTP dummy
@@ -15,7 +15,7 @@ PROXY="http://127.0.0.1:${PROXY_PORT}"
 HTTP_BASE="http://${SERVER}:${SERVER_PORT}"
 HTTPS_BASE="https://${SERVER}:${HTTPS_PORT}"
 MITM_CA="${MITM_CA:-${HOME}/.mitmproxy/mitmproxy-ca-cert.pem}"
-MITM_LOG="${MITM_LOG:-${TMPDIR:-/tmp}/agentcassette-mitmdump.log}"
+MITM_LOG="${MITM_LOG:-${TMPDIR:-/tmp}/cassetteagent-mitmdump.log}"
 CERTDIR="$(mktemp -d)"
 
 HTTP_LEG="FAIL"
@@ -28,7 +28,7 @@ set_first_fail() { [ -z "$FIRST_FAIL" ] && FIRST_FAIL="$1"; }
 
 # mitmdump + openssl required; still write a report on early failure
 if ! command -v mitmdump >/dev/null 2>&1; then
-  set_first_fail "mitmdump not found; pip install 'agentcassette[proxy]' (non-root env)"
+  set_first_fail "mitmdump not found; pip install 'cassetteagent[proxy]' (non-root env)"
 fi
 if ! command -v openssl >/dev/null 2>&1; then
   set_first_fail "openssl not found"
@@ -117,8 +117,8 @@ python3 "$ROOT/examples/smoke_server.py" --port "$HTTPS_PORT" --tls "$CERTDIR/ce
 # --- mitmproxy with TLS interception; upstream self-signed allowed ---
 sleep 2
 : > "$MITM_LOG"
-AGENTCASSETTE_WAL="$WAL" AGENTCASSETTE_ALLOWED_HOSTS="127.0.0.1,localhost" \
-  mitmdump -s "$ROOT/agentcassette/mitm_entry.py" -p "$PROXY_PORT" --set ssl_insecure=true >"$MITM_LOG" 2>&1 & MITM=$!
+CASSETTEAGENT_WAL="$WAL" CASSETTEAGENT_ALLOWED_HOSTS="127.0.0.1,localhost" \
+  mitmdump -s "$ROOT/cassetteagent/mitm_entry.py" -p "$PROXY_PORT" --set ssl_insecure=true >"$MITM_LOG" 2>&1 & MITM=$!
 
 # --- asli ready-wait: mitmproxy port khulne ka intezaar (no ss; bash /dev/tcp). Purana CA wait waise hi. ---
 for i in $(seq 1 60); do

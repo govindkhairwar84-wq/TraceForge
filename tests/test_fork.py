@@ -5,8 +5,8 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.fork import ConnectionReset, Divergence, ForkedReplayer, fork
-from agentcassette.proxy import _EventWalWriter
+from cassetteagent.fork import ConnectionReset, Divergence, ForkedReplayer, fork
+from cassetteagent.proxy import _EventWalWriter
 
 URL = "https://x"
 

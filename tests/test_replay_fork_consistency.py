@@ -14,9 +14,9 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.fork import Divergence, ForkedReplayer
-from agentcassette.replay import Replayer, ReplayMiss
-from agentcassette.wal import WalWriter, sha256_hex
+from cassetteagent.fork import Divergence, ForkedReplayer
+from cassetteagent.replay import Replayer, ReplayMiss
+from cassetteagent.wal import WalWriter, sha256_hex
 
 EMPTY_SHA = sha256_hex(b"")
 GET_URL = "https://api.example.com/empty"

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from agentcassette.breaker_addon import CIRCUIT_HEADER, BreakerAddon
+from cassetteagent.breaker_addon import CIRCUIT_HEADER, BreakerAddon
 
 URL = "https://api.example.com/x"
 CLIENT_A = "10.0.0.1"
@@ -103,7 +103,7 @@ class BreakerAddonTests(unittest.TestCase):
         n_before = len(a._st(CLIENT_A).calls)
         synth = FakeResponse(status_code=503, raw_content=b"circuit open",
                              headers={CIRCUIT_HEADER: "open"})
-        synth._agentcassette_synthetic_circuit = True
+        synth._cassetteagent_synthetic_circuit = True
         a.response(FakeFlow(client=CLIENT_A, response=synth))
         n_after = len(a._st(CLIENT_A).calls)
         self.assertEqual(n_before, n_after)
@@ -125,7 +125,7 @@ class BreakerAddonTests(unittest.TestCase):
         a = BreakerAddon()
         synth = FakeResponse(status_code=503, raw_content=b"circuit open",
                              headers={CIRCUIT_HEADER: "open"})
-        synth._agentcassette_synthetic_circuit = True
+        synth._cassetteagent_synthetic_circuit = True
         for _ in range(5):
             a.response(FakeFlow(client=CLIENT_A, response=synth))
         self.assertEqual(len(a._st(CLIENT_A).calls), 0)
@@ -137,7 +137,7 @@ class BreakerAddonTests(unittest.TestCase):
         _fail(a)  # genuine 2
         synth = FakeResponse(status_code=503, raw_content=b"circuit open",
                              headers={CIRCUIT_HEADER: "open"})
-        synth._agentcassette_synthetic_circuit = True
+        synth._cassetteagent_synthetic_circuit = True
         a.response(FakeFlow(client=CLIENT_A, response=synth))  # synthetic skipped, not fed
         self.assertEqual(len(a._st(CLIENT_A).calls), 2)  # synthetic did not add
         self.assertFalse(a.frozen(CLIENT_A))

@@ -1,11 +1,11 @@
-"""Tests for agentcassette.replay — deterministic offline replay over a recorded WAL."""
+"""Tests for cassetteagent.replay — deterministic offline replay over a recorded WAL."""
 from __future__ import annotations
 
 import os
 import tempfile
 import unittest
 
-from agentcassette.replay import (
+from cassetteagent.replay import (
     REASON_EXHAUSTED,
     REASON_NO_RECORDED_MATCH,
     RecordedError,
@@ -13,7 +13,7 @@ from agentcassette.replay import (
     Replayer,
     replay,
 )
-from agentcassette.wal import (
+from cassetteagent.wal import (
     WalWriter,
     match_key,
     pair_calls,

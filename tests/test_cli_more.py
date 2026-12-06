@@ -10,8 +10,8 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from agentcassette.cli import main
-from agentcassette.wal import WalWriter, load_calls
+from cassetteagent.cli import main
+from cassetteagent.wal import WalWriter, load_calls
 
 URL = "https://api.example.com/v1/messages"
 
@@ -131,7 +131,7 @@ class CliMoreTests(unittest.TestCase):
                 with redirect_stdout(out), self.assertRaises(SystemExit) as cm:
                     main([sub, "--version"])
                 self.assertEqual(cm.exception.code, 0)
-                self.assertIn("agentcassette 0.1.0", out.getvalue())
+                self.assertIn("cassetteagent 0.1.0", out.getvalue())
 
 
 if __name__ == "__main__":

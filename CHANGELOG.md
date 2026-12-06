@@ -2,10 +2,10 @@
 
 ## v0.1.0
 
-Formerly TraceForge.
+Formerly TraceForge / agentcassette.
 
-AgentCassette records, replays, forks and shrinks AI-agent HTTP traffic using
-a versioned, append-only WAL. It ships a `agentcassette` command line, a
+CassetteAgent records, replays, forks and shrinks AI-agent HTTP traffic using
+a versioned, append-only WAL. It ships a `cassetteagent` command line, a
 mitmproxy recorder addon, offline replay matching, fork/live-fork support,
 circuit-breaker and shrinking helpers, and POSIX workspace snapshot/restore.
 

@@ -6,9 +6,9 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.replay import Replayer
-from agentcassette.shrink_export import export_regression
-from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from cassetteagent.replay import Replayer
+from cassetteagent.shrink_export import export_regression
+from cassetteagent.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 FAKE = "FAKE-CREDENTIAL-NOT-REAL"
 

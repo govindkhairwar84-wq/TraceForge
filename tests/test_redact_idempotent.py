@@ -9,7 +9,7 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.wal import WalWriter
+from cassetteagent.wal import WalWriter
 
 
 def _read_req(p: str) -> dict:

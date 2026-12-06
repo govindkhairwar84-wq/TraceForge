@@ -30,7 +30,7 @@ from .proxy import _EventWalWriter, _event_id
 from .wal import WalCall, WalWriter, _norm_headers
 from .workspace import WorkspaceSnapshot, restore_snapshot
 
-SYNTHETIC_MARK = "X-AgentCassette-Circuit"
+SYNTHETIC_MARK = "X-CassetteAgent-Circuit"
 
 
 def _req_view(call: WalCall) -> tuple[str, str, dict[str, str], bytes]:
@@ -114,7 +114,7 @@ class NativeLiveForkAddon:
         if self._writer is None:
             return
         resp = getattr(flow, "response", None)
-        if resp is not None and getattr(resp, "_agentcassette_synthetic_circuit", False):
+        if resp is not None and getattr(resp, "_cassetteagent_synthetic_circuit", False):
             return                              # breaker synthetic response: not recorded
         eid = _event_id(flow)
         if eid in self._pending:
@@ -183,7 +183,7 @@ class NativeLiveForkAddon:
             resp = getattr(flow, "response", None)
             if resp is None:
                 return
-            if not getattr(resp, "_agentcassette_synthetic_circuit", False):
+            if not getattr(resp, "_cassetteagent_synthetic_circuit", False):
                 _strip_spoofed_circuit_header(resp)   # upstream cannot spoof breaker header
             ev = _event_id(flow)
             if _is_synthetic(resp):
@@ -290,7 +290,7 @@ def _is_synthetic(resp: Any) -> bool:
     """Synthetic circuit response only (marker or breaker 503 + header); upstream 200 not."""
     if resp is None:
         return False
-    if getattr(resp, "_agentcassette_synthetic_circuit", False):
+    if getattr(resp, "_cassetteagent_synthetic_circuit", False):
         return True
     if getattr(resp, "status_code", None) != 503:
         return False
@@ -308,8 +308,8 @@ def _is_synthetic(resp: Any) -> bool:
 
 
 def _strip_spoofed_circuit_header(resp: Any) -> None:
-    """Remove `X-AgentCassette-Circuit` from UPSTREAM response (not breaker-generated)."""
-    if resp is None or getattr(resp, "_agentcassette_synthetic_circuit", False):
+    """Remove `X-CassetteAgent-Circuit` from UPSTREAM response (not breaker-generated)."""
+    if resp is None or getattr(resp, "_cassetteagent_synthetic_circuit", False):
         return
     h = getattr(resp, "headers", None)
     if not h:

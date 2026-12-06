@@ -1,4 +1,4 @@
-"""Tests for agentcassette.shrink. Synthetic WalCalls; tempfile; no network; no mitmproxy."""
+"""Tests for cassetteagent.shrink. Synthetic WalCalls; tempfile; no network; no mitmproxy."""
 from __future__ import annotations
 
 import json
@@ -6,8 +6,8 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.shrink import shrink_calls, write_calls
-from agentcassette.wal import (
+from cassetteagent.shrink import shrink_calls, write_calls
+from cassetteagent.wal import (
     WalCall,
     WalRequest,
     WalRequestRecord,

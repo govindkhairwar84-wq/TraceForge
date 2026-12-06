@@ -9,7 +9,7 @@ def _read(p): return open(p, encoding="utf-8").read()
 
 class LinuxBaselineTests(unittest.TestCase):
     def test_preflight_python_3_11_matches_pyproject(self) -> None:
-        pre = _read("agentcassette/preflight.sh")
+        pre = _read("cassetteagent/preflight.sh")
         self.assertIn("(3,11)", pre)
         self.assertIn("python3_ge_3_11", pre)
         self.assertNotIn("python3_ge_3_9", pre)
@@ -18,8 +18,8 @@ class LinuxBaselineTests(unittest.TestCase):
 
     def test_readme_mitm_entry_and_nonroot_and_install(self) -> None:
         r = _read("README.md")
-        self.assertIn("mitmdump -s agentcassette/mitm_entry.py", r)
-        self.assertNotIn("mitmdump -s agentcassette/proxy.py", r)
+        self.assertIn("mitmdump -s cassetteagent/mitm_entry.py", r)
+        self.assertNotIn("mitmdump -s cassetteagent/proxy.py", r)
         self.assertIn("non-root", r)
         self.assertIn("pip install -e .", r)
         self.assertIn("pip install -e '.[proxy]'", r)

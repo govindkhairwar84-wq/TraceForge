@@ -1,9 +1,9 @@
 """C3 BreakerAddon: mitmproxy addon wrapping CircuitBreaker (new file; no change to proxy/breaker/wal).
 
 Per-client state keyed by ``flow.client_conn.peername[0]``.
-- ``request``: if this client is frozen, set a synthetic 503 (``X-AgentCassette-Circuit: open``); never raises.
+- ``request``: if this client is frozen, set a synthetic 503 (``X-CassetteAgent-Circuit: open``); never raises.
 - ``response``/``error``: feed the completed call (built with existing WAL types) into this client's
-  CircuitBreaker. Synthetic 503 (``X-AgentCassette-Circuit``) responses are NOT fed.
+  CircuitBreaker. Synthetic 503 (``X-CassetteAgent-Circuit``) responses are NOT fed.
 - ``reset(client_key)``: unfreeze one client.
 match_key / WAL schema unchanged.
 """
@@ -28,7 +28,7 @@ from .wal import (
     sha256_hex,
 )
 
-CIRCUIT_HEADER = "X-AgentCassette-Circuit"
+CIRCUIT_HEADER = "X-CassetteAgent-Circuit"
 SYNTHETIC_STATUS = 503
 SYNTHETIC_BODY = b"circuit open"
 
@@ -85,7 +85,7 @@ def _is_synthetic(flow_response: Any) -> bool:
     """
     if flow_response is None:
         return False
-    return bool(getattr(flow_response, "_agentcassette_synthetic_circuit", False))
+    return bool(getattr(flow_response, "_cassetteagent_synthetic_circuit", False))
 
 
 def _make_synthetic() -> Any:
@@ -94,7 +94,7 @@ def _make_synthetic() -> Any:
         from mitmproxy.http import Response  # type: ignore
         resp = Response.make(SYNTHETIC_STATUS, SYNTHETIC_BODY, headers)
         try:
-            resp._agentcassette_synthetic_circuit = True  # noqa: SLF001 - internal marker
+            resp._cassetteagent_synthetic_circuit = True  # noqa: SLF001 - internal marker
         except Exception:
             pass
         return resp
@@ -104,13 +104,13 @@ def _make_synthetic() -> Any:
                 self.status_code = SYNTHETIC_STATUS
                 self.content = SYNTHETIC_BODY
                 self.headers = hdrs
-                self._agentcassette_synthetic_circuit = True
+                self._cassetteagent_synthetic_circuit = True
         return _Synthetic(headers)
 
 
 def _strip_spoofed_circuit_header(resp: Any) -> None:
-    """Remove `X-AgentCassette-Circuit` from an UPSTREAM response (not breaker-generated)."""
-    if resp is None or getattr(resp, "_agentcassette_synthetic_circuit", False):
+    """Remove `X-CassetteAgent-Circuit` from an UPSTREAM response (not breaker-generated)."""
+    if resp is None or getattr(resp, "_cassetteagent_synthetic_circuit", False):
         return
     headers = getattr(resp, "headers", None)
     if not headers:
@@ -147,7 +147,7 @@ class _ClientState:
 
 
 class BreakerAddon:
-    """mitmproxy addon. Order: put this addon first; it does not share state with AgentCassetteRecorder."""
+    """mitmproxy addon. Order: put this addon first; it does not share state with CassetteAgentRecorder."""
 
     def __init__(self, ignore_fields=()) -> None:
         self.ignore_fields = tuple(ignore_fields)
@@ -166,7 +166,7 @@ class BreakerAddon:
 
     def response(self, flow: Any) -> None:
         resp = getattr(flow, "response", None)
-        synthetic = _is_synthetic(resp) or getattr(resp, "_agentcassette_synthetic_circuit", False)
+        synthetic = _is_synthetic(resp) or getattr(resp, "_cassetteagent_synthetic_circuit", False)
         if synthetic:
             return  # never feed synthetic 503
         _strip_spoofed_circuit_header(resp)   # upstream cannot spoof breaker's header

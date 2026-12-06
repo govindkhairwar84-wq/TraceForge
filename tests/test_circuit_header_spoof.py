@@ -1,13 +1,13 @@
-"""X-AgentCassette-Circuit spoof protection. No header values in reports."""
+"""X-CassetteAgent-Circuit spoof protection. No header values in reports."""
 from __future__ import annotations
 
 import os
 import tempfile
 import unittest
 
-from agentcassette.breaker_addon import BreakerAddon, CIRCUIT_HEADER
-from agentcassette.proxy import AgentCassetteRecorder
-from agentcassette.wal import read_records
+from cassetteagent.breaker_addon import BreakerAddon, CIRCUIT_HEADER
+from cassetteagent.proxy import CassetteAgentRecorder
+from cassetteagent.wal import read_records
 
 CLIENT = "10.0.0.1"
 
@@ -48,7 +48,7 @@ def _status(rec):
 class CircuitHeaderSpoofTests(unittest.TestCase):
     def _run(self, resp):
         tmp = tempfile.mkdtemp(); wal = os.path.join(tmp, "x.wal")
-        breaker = BreakerAddon(); rec = AgentCassetteRecorder(wal, allow_all_hosts=True)
+        breaker = BreakerAddon(); rec = CassetteAgentRecorder(wal, allow_all_hosts=True)
         flow = FakeFlow(resp)
         breaker.request(flow); rec.request(flow)
         breaker.response(flow); rec.response(flow)
@@ -56,7 +56,7 @@ class CircuitHeaderSpoofTests(unittest.TestCase):
         recs = list(read_records(wal)) if os.path.exists(wal) else []
         return recs, flow
 
-    # 1. upstream 200 + X-AgentCassette-Circuit -> recorded, header not forwarded
+    # 1. upstream 200 + X-CassetteAgent-Circuit -> recorded, header not forwarded
     def test_upstream_spoofed_header_not_forwarded_recorded(self) -> None:
         resp = FakeResp(200, {CIRCUIT_HEADER: "open"}, b"ok")
         recs, flow = self._run(resp)
@@ -68,7 +68,7 @@ class CircuitHeaderSpoofTests(unittest.TestCase):
     # 2. breaker's own synthetic 503 -> not in WAL
     def test_real_synthetic_503_not_recorded(self) -> None:
         tmp = tempfile.mkdtemp(); wal = os.path.join(tmp, "x.wal")
-        breaker = BreakerAddon(); rec = AgentCassetteRecorder(wal, allow_all_hosts=True)
+        breaker = BreakerAddon(); rec = CassetteAgentRecorder(wal, allow_all_hosts=True)
         # trip breaker with 3 genuine failures
         for _ in range(3):
             breaker.response(FakeFlow(FakeResp(500)))

@@ -179,11 +179,11 @@ class CircuitBreakerHook:
         return self.breaker.frozen
 
 
-CIRCUIT_HEADER = "X-AgentCassette-Circuit"
+CIRCUIT_HEADER = "X-CassetteAgent-Circuit"
 
 
 def _is_synthetic_circuit_response(call: WalCall) -> bool:
-    """True if `call` response is a synthetic circuit-open response (`X-AgentCassette-Circuit: open`)."""
+    """True if `call` response is a synthetic circuit-open response (`X-CassetteAgent-Circuit: open`)."""
     rec = call.response
     if rec is None or rec.response is None:
         return False

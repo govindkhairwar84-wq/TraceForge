@@ -20,8 +20,8 @@ header (`Authorization`, `x-api-key`, ...), which the recorder redacts.
 
 Use the GitHub repository's **Issues** or **Security advisory** feature:
 
-- https://github.com/govindkhairwar84-wq/AgentCassette/issues
-- https://github.com/govindkhairwar84-wq/AgentCassette/security/advisories
+- https://github.com/govindkhairwar84-wq/CassetteAgent/issues
+- https://github.com/govindkhairwar84-wq/CassetteAgent/security/advisories
 
 Include a description, affected version/commit, reproduction steps, and
 impact. Do **not** include real API keys, credentials, WAL bodies or header
@@ -37,4 +37,4 @@ forks are not separately supported.
 
 See `docs/C2-FORKING.md` for the workspace snapshot/restore threat model and
 remaining races, and `README.md` for platform and provider limitations.
-AgentCassette is not a sandbox and does not guarantee zero duplicate side effects.
+CassetteAgent is not a sandbox and does not guarantee zero duplicate side effects.

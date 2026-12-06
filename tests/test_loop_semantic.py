@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import unittest
 
-from agentcassette.breaker import CircuitBreaker, CircuitOpen
-from agentcassette.loop_semantic import detect_error_loop
-from agentcassette.wal import WalCall, WalError, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from cassetteagent.breaker import CircuitBreaker, CircuitOpen
+from cassetteagent.loop_semantic import detect_error_loop
+from cassetteagent.wal import WalCall, WalError, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 
 def _call(seq: int, *, status: int | None = 500, body: str = "", error: str | None = None,

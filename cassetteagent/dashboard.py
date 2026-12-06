@@ -57,11 +57,11 @@ def render_pr_comment(calls_or_meta: Any) -> str:
     """GitHub PR bot comment. No network. `calls_or_meta` list or shrink meta dict."""
     if isinstance(calls_or_meta, dict):
         m = calls_or_meta
-        return (f"### AgentCassette regression\n\noriginal={m.get('original')} shrunk={m.get('shrunk')} "
+        return (f"### CassetteAgent regression\n\noriginal={m.get('original')} shrunk={m.get('shrunk')} "
                 f"dropped_incomplete={m.get('dropped_incomplete')}\nwal=`{m.get('out_wal')}`\n"
                 f"_no zero-duplicate-side-effects; recorded errors replayed as connection-reset_")
     calls = list(calls_or_meta)
-    return "### AgentCassette trace\n\n" + render_trace_markdown(calls)
+    return "### CassetteAgent trace\n\n" + render_trace_markdown(calls)
 
 
 def load_dashboard(wal_path: str) -> dict[str, Any]:

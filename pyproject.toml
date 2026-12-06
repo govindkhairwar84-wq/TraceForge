@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agentcassette"
+name = "cassetteagent"
 version = "0.1.0"
 description = "Record, replay, fork and shrink AI-agent HTTP traffic with a versioned WAL"
 readme = "README.md"
@@ -12,7 +12,7 @@ license = {text = "MIT"}
 dependencies = []
 
 [project.scripts]
-agentcassette = "agentcassette.cli:main"
+cassetteagent = "cassetteagent.cli:main"
 
 [project.optional-dependencies]
 # real proxy recording (component 1, live mode)
@@ -21,7 +21,7 @@ proxy = ["mitmproxy>=10"]
 dev = ["pytest>=7"]
 
 [tool.setuptools.packages.find]
-include = ["agentcassette*"]
+include = ["cassetteagent*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

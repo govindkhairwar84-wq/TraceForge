@@ -5,9 +5,9 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.live_fork import LiveResponse
-from agentcassette.live_fork_mitm import LiveForkAddon
-from agentcassette.wal import WalWriter
+from cassetteagent.live_fork import LiveResponse
+from cassetteagent.live_fork_mitm import LiveForkAddon
+from cassetteagent.wal import WalWriter
 
 URL1 = "https://api.example.com/1"
 URL2 = "https://api.example.com/2"

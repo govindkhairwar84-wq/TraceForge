@@ -1,7 +1,7 @@
-# AgentCassette
+# CassetteAgent
 
 Record, replay, fork and shrink the HTTP traffic of AI agents.
-AgentCassette sits between your agent and an LLM/API as a mitmproxy addon,
+CassetteAgent sits between your agent and an LLM/API as a mitmproxy addon,
 writes every call to an append-only `.wal` file, and can serve the exact
 recorded responses back offline.
 
@@ -65,14 +65,14 @@ green matrix does not by itself claim provider compatibility.
 Needs Python 3.11+ and the proxy extra (`mitmproxy`).
 
 ```bash
-pip install "agentcassette[proxy]"
+pip install "cassetteagent[proxy]"
 # from a locally built wheel:
-# pip install "agentcassette-0.1.0-py3-none-any.whl[proxy]"
-agentcassette record --wal run.wal --hosts api.example.com
+# pip install "cassetteagent-0.1.0-py3-none-any.whl[proxy]"
+cassetteagent record --wal run.wal --hosts api.example.com
 ```
 
-`agentcassette record` starts `mitmdump` with the AgentCassette entry point and
-sets `AGENTCASSETTE_WAL` / `AGENTCASSETTE_ALLOWED_HOSTS` for you. Add
+`cassetteagent record` starts `mitmdump` with the CassetteAgent entry point and
+sets `CASSETTEAGENT_WAL` / `CASSETTEAGENT_ALLOWED_HOSTS` for you. Add
 `--port 8080` to change the listen port.
 
 Point your client at the proxy and trust the mitmproxy CA:
@@ -87,30 +87,30 @@ Hosts outside `--hosts` are not recorded.
 
 ### Configuration (live recording)
 
-`agentcassette/proxy.py` reads these environment variables:
+`cassetteagent/proxy.py` reads these environment variables:
 
 | Variable | Meaning |
 |---|---|
-| `AGENTCASSETTE_WAL` | output WAL path (default `agentcassette.wal`) |
-| `AGENTCASSETTE_RUN_ID` | run id (default: random) |
-| `AGENTCASSETTE_ALLOWED_HOSTS` | comma-separated hosts; nothing else is recorded |
-| `AGENTCASSETTE_ALLOW_ALL_HOSTS` | `1/true/yes/on` records every host |
-| `AGENTCASSETTE_KIND` | force `llm`, `tool` or `http` classification |
-| `AGENTCASSETTE_REDACTED_VALUE` | replacement text for sensitive headers |
+| `CASSETTEAGENT_WAL` | output WAL path (default `cassetteagent.wal`) |
+| `CASSETTEAGENT_RUN_ID` | run id (default: random) |
+| `CASSETTEAGENT_ALLOWED_HOSTS` | comma-separated hosts; nothing else is recorded |
+| `CASSETTEAGENT_ALLOW_ALL_HOSTS` | `1/true/yes/on` records every host |
+| `CASSETTEAGENT_KIND` | force `llm`, `tool` or `http` classification |
+| `CASSETTEAGENT_REDACTED_VALUE` | replacement text for sensitive headers |
 
-Legacy `TRACEFORGE_*` environment names are still read as deprecated fallbacks.
+Legacy `AGENTCASSETTE_*` and `TRACEFORGE_*` environment names are still read as deprecated fallbacks.
 
-AgentCassette does not need or store provider API keys. Put your provider key in
+CassetteAgent does not need or store provider API keys. Put your provider key in
 the client's normal request header (for example `Authorization` or
 `x-api-key`); the recorder redacts sensitive headers. Keys embedded in request
 bodies are **not** redacted. Provider compatibility is claimed only where a
 real-traffic test exists (see above); adding a provider does not require a
-AgentCassette code change if it speaks ordinary HTTP.
+CassetteAgent code change if it speaks ordinary HTTP.
 
 ## Quickstart: replay
 
 ```python
-from agentcassette.replay import Replayer
+from cassetteagent.replay import Replayer
 
 rp = Replayer.from_wal("run.wal")
 out = rp.replay("POST", "https://api.example.com/v1/chat", body=b'{"messages":[]}')
@@ -121,16 +121,16 @@ print(out.status, out.body_bytes())
 - A request that was not recorded raises `ReplayMiss`.
 - `body=None` and `body=b""` are treated as the same empty body.
 
-## Command line (`agentcassette`)
+## Command line (`cassetteagent`)
 
 ```bash
-agentcassette --version
-agentcassette record --wal run.wal --hosts api.example.com --port 8080
-agentcassette inspect run.wal
-agentcassette report run.wal --out report.md          # .html/.htm -> HTML, otherwise Markdown
-agentcassette replay-check run.wal --method POST --url https://api.example.com/v1/chat --body-file body.json
-agentcassette shrink run.wal --out small.wal --cmd "pytest -q"   # temp WAL path is appended
-agentcassette export run.wal --out regression.wal
+cassetteagent --version
+cassetteagent record --wal run.wal --hosts api.example.com --port 8080
+cassetteagent inspect run.wal
+cassetteagent report run.wal --out report.md          # .html/.htm -> HTML, otherwise Markdown
+cassetteagent replay-check run.wal --method POST --url https://api.example.com/v1/chat --body-file body.json
+cassetteagent shrink run.wal --out small.wal --cmd "pytest -q"   # temp WAL path is appended
+cassetteagent export run.wal --out regression.wal
 ```
 
 - `inspect` and `replay-check` never print request/response bodies or header values.
@@ -139,7 +139,7 @@ agentcassette export run.wal --out regression.wal
 
 ## Semantic error loop (opt-in)
 
-`agentcassette.loop_semantic.detect_error_loop(calls, repeat=5, min_similarity=0.9)`
+`cassetteagent.loop_semantic.detect_error_loop(calls, repeat=5, min_similarity=0.9)`
 compares only the **response error text** of failing calls (status >= 400 or a
 recorded error), after removing UUIDs, timestamps and digits. It uses token-set
 Jaccard similarity. It never reads request bodies.
@@ -159,18 +159,18 @@ python3 -m unittest discover -s tests -t .
 
 | Component | Responsibility |
 |---|---|
-| `agentcassette/wal.py` | Versioned JSONL WAL schema, writer, reader and request/response pairing |
-| `agentcassette/mitm_entry.py` | Runtime entry point for loading the mitmproxy addon |
-| `agentcassette/proxy.py` | Proxy addon and WAL recording support |
-| `agentcassette/replay.py` | Offline request matching and replay |
-| `agentcassette/fork.py` | Offline prefix replay and fork boundary handling (C2.2) |
-| `agentcassette/forked_from.py` | Parent-WAL provenance metadata |
-| `agentcassette/live_fork.py` | Injected-upstream live fork integration (C2.5) |
-| `agentcassette/native_live_fork_mitm.py` | Native mitmproxy live-fork forwarding (C2.6) |
-| `agentcassette/workspace.py` | Workspace snapshot and restore support |
-| `agentcassette/loop_detect.py`, `breaker.py` | Loop detection and circuit-breaker functionality |
-| `agentcassette/ddmin.py`, `shrink.py` | Delta-debugging and trace shrinking |
-| `agentcassette/dashboard.py` | Dashboard functionality |
+| `cassetteagent/wal.py` | Versioned JSONL WAL schema, writer, reader and request/response pairing |
+| `cassetteagent/mitm_entry.py` | Runtime entry point for loading the mitmproxy addon |
+| `cassetteagent/proxy.py` | Proxy addon and WAL recording support |
+| `cassetteagent/replay.py` | Offline request matching and replay |
+| `cassetteagent/fork.py` | Offline prefix replay and fork boundary handling (C2.2) |
+| `cassetteagent/forked_from.py` | Parent-WAL provenance metadata |
+| `cassetteagent/live_fork.py` | Injected-upstream live fork integration (C2.5) |
+| `cassetteagent/native_live_fork_mitm.py` | Native mitmproxy live-fork forwarding (C2.6) |
+| `cassetteagent/workspace.py` | Workspace snapshot and restore support |
+| `cassetteagent/loop_detect.py`, `breaker.py` | Loop detection and circuit-breaker functionality |
+| `cassetteagent/ddmin.py`, `shrink.py` | Delta-debugging and trace shrinking |
+| `cassetteagent/dashboard.py` | Dashboard functionality |
 
 See [`docs/C2-FORKING.md`](docs/C2-FORKING.md) for the scope and limitations of the fork components.
 See [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for provider proxy setup and which providers remain unverified.
@@ -208,12 +208,12 @@ pip install -e .
 pip install -e '.[proxy]'
 
 # Use mitm_entry.py as the mitmdump entry point
-AGENTCASSETTE_WAL=run.wal mitmdump -s agentcassette/mitm_entry.py
+CASSETTEAGENT_WAL=run.wal mitmdump -s cassetteagent/mitm_entry.py
 ```
 
 Point your agent at the proxy and trust the mitmproxy CA
 (`~/.mitmproxy/mitmproxy-ca-cert.pem`). `mitm_entry.py` is the runtime
-entry point; `agentcassette/proxy.py` is an implementation module, not the
+entry point; `cassetteagent/proxy.py` is an implementation module, not the
 script path to pass to `mitmdump`.
 
 Core WAL reads and offline replay do not need API keys. Sensitive request and
@@ -225,7 +225,7 @@ OpenSSL available; install the `openssl` system package (and `openssl` command i
 ## Use WAL programmatically
 
 ```python
-from agentcassette import WalWriter, load_calls, Replayer
+from cassetteagent import WalWriter, load_calls, Replayer
 
 with WalWriter("run.wal", run_id="demo") as wal:
     seq = wal.write_request(kind="llm", method="POST",

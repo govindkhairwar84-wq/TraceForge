@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.workspace import restore_snapshot, snapshot_workspace, tree_sha256
+from cassetteagent.workspace import restore_snapshot, snapshot_workspace, tree_sha256
 
 
 @unittest.skipIf(os.name == "nt", "workspace requires POSIX O_NOFOLLOW/O_DIRECTORY/dir_fd")
@@ -42,7 +42,7 @@ if __name__ == "__main__":
 # C2.4 P0 data-loss: snapshot/restore path safety
 # --------------------------------------------------------------------------- #
 
-from agentcassette.workspace import UnsafePath, snapshot_workspace, restore_snapshot
+from cassetteagent.workspace import UnsafePath, snapshot_workspace, restore_snapshot
 
 
 def _mk_ws(root, name="ws"):
@@ -295,7 +295,7 @@ class P1SymlinkSafetyTests(unittest.TestCase):
 # --------------------------------------------------------------------------- #
 
 from unittest import mock
-from agentcassette.workspace import _atomic_replace_dir, _safe_copy_tree
+from cassetteagent.workspace import _atomic_replace_dir, _safe_copy_tree
 
 
 def _simple_src(d):
@@ -331,7 +331,7 @@ class P1_1UnsupportedAndPartialTests(unittest.TestCase):
     def test_unsupported_type_rejected_safely(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             src = _simple_src(d)
-            with mock.patch("agentcassette.workspace.os.scandir") as sc:
+            with mock.patch("cassetteagent.workspace.os.scandir") as sc:
                 # fabricate an entry that is not dir/regular/symlink
                 e = mock.Mock()
                 e.path = os.path.join(src, "weird")
@@ -346,7 +346,7 @@ class P1_1UnsupportedAndPartialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             src = _simple_src(d)
             dest = os.path.join(d, "snap")
-            with mock.patch("agentcassette.workspace._read_regular", side_effect=OSError("injected read fail")):
+            with mock.patch("cassetteagent.workspace._read_regular", side_effect=OSError("injected read fail")):
                 with self.assertRaises(Exception):
                     _safe_copy_tree(src, dest)
             self.assertFalse(os.path.exists(dest))                # created dest removed
@@ -381,7 +381,7 @@ class P1_1UnsupportedAndPartialTests(unittest.TestCase):
                 if calls["n"] == 1:
                     return real(p)                                # sha of source
                 return "0" * 64                                    # mismatch on copied dest
-            with mock.patch("agentcassette.workspace.tree_sha256", side_effect=fake_tree):
+            with mock.patch("cassetteagent.workspace.tree_sha256", side_effect=fake_tree):
                 with self.assertRaises(UnsafePath):
                     snapshot_workspace(src, dest)
             self.assertFalse(os.path.exists(dest))                # partial dest removed
@@ -408,7 +408,7 @@ class P1_1UnsupportedAndPartialTests(unittest.TestCase):
             snap = _simple_src(d)
             target = os.path.join(d, "target"); os.makedirs(target)
             with open(os.path.join(target, "SENTINEL"), "w") as fh: fh.write("orig")
-            with mock.patch("agentcassette.workspace._safe_copy_tree", side_effect=OSError("payload copy fail")):
+            with mock.patch("cassetteagent.workspace._safe_copy_tree", side_effect=OSError("payload copy fail")):
                 with self.assertRaises(OSError):
                     _atomic_replace_dir(snap, target)
             with open(os.path.join(target, "SENTINEL")) as fh: self.assertEqual(fh.read(), "orig")  # target intact
@@ -426,7 +426,7 @@ class P1_1UnsupportedAndPartialTests(unittest.TestCase):
                 if os.path.basename(str(src)) == "payload":
                     raise OSError("injected rename fail")
                 return real_rename(src, dst, *a, **k)
-            with mock.patch("agentcassette.workspace.os.rename", side_effect=flaky_rename):
+            with mock.patch("cassetteagent.workspace.os.rename", side_effect=flaky_rename):
                 with self.assertRaises(OSError):
                     _atomic_replace_dir(snap, target)
             # original target intact + restored via rollback

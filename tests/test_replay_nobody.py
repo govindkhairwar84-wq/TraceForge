@@ -8,8 +8,8 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.replay import Replayer, ReplayMiss
-from agentcassette.wal import WalWriter, sha256_hex
+from cassetteagent.replay import Replayer, ReplayMiss
+from cassetteagent.wal import WalWriter, sha256_hex
 
 URL = "https://api.example.com/empty"
 EMPTY_SHA = sha256_hex(b"")

@@ -1,8 +1,8 @@
 """Deterministic offline replay over a recorded WAL.
 
 Component 1, replay half. Loads request/response pairs via the existing
-:mod:`agentcassette.wal` APIs (``load_calls`` / ``pair_calls``), matches incoming
-requests by :func:`agentcassette.wal.match_key`, serves recorded responses
+:mod:`cassetteagent.wal` APIs (``load_calls`` / ``pair_calls``), matches incoming
+requests by :func:`cassetteagent.wal.match_key`, serves recorded responses
 **deterministically in sequence order**, raises :class:`ReplayMiss` for
 unmatched requests, replays recorded error responses faithfully, and
 **never silently skips duplicate requests**.

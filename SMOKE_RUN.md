@@ -17,25 +17,25 @@ Reports are sanitized: **no request/response bodies, headers or secrets**.
 
 ## Order
 
-1. **`./agentcassette/verify_bundle.sh agentcassette.tgz <sha256>`** — verify sha256 **first**; on `SHA MISMATCH, mat kholo` do **not** extract; `BUNDLE OK`.
-2. **`./agentcassette/preflight.sh`** — checks only (no install, no changes); writes `preflight_report.txt`; exit non-zero on FAIL.
-   `python -m agentcassette.preflight` is the cross-platform Python counterpart (non-root, Python version, mitmdump, ports, NO_PROXY).
+1. **`./cassetteagent/verify_bundle.sh cassetteagent.tgz <sha256>`** — verify sha256 **first**; on `SHA MISMATCH, mat kholo` do **not** extract; `BUNDLE OK`.
+2. **`./cassetteagent/preflight.sh`** — checks only (no install, no changes); writes `preflight_report.txt`; exit non-zero on FAIL.
+   `python -m cassetteagent.preflight` is the cross-platform Python counterpart (non-root, Python version, mitmdump, ports, NO_PROXY).
 3. **`./smoke.sh`** — HTTP + HTTPS legs, stream + non-stream; writes sanitized `smoke_report.txt`; `SMOKE OK`; exit 0 PASS / non-zero FAIL.
 4. **paste `smoke_report.txt` and `preflight_report.txt`.**
 
-(`preflight.sh` + `verify_bundle.sh` live inside `agentcassette/`; smoke in project root.)
+(`preflight.sh` + `verify_bundle.sh` live inside `cassetteagent/`; smoke in project root.)
 
 ---
 
 ## (a) laptop / VPS
 
 ```bash
-pip install 'agentcassette[proxy]'      # mitmproxy + agentcassette (+ openssl system pkg)
-cd ~/agentcassette                       # or extract verified agentcassette.tgz
+pip install 'cassetteagent[proxy]'      # mitmproxy + cassetteagent (+ openssl system pkg)
+cd ~/cassetteagent                       # or extract verified cassetteagent.tgz
 unset NO_PROXY no_proxy
 
-./agentcassette/verify_bundle.sh agentcassette.tgz <sha256>   # (1) if using bundle
-./agentcassette/preflight.sh                                # (2)
+./cassetteagent/verify_bundle.sh cassetteagent.tgz <sha256>   # (1) if using bundle
+./cassetteagent/preflight.sh                                # (2)
 ./smoke.sh                                               # (3)
 # paste: (4) smoke_report.txt + preflight_report.txt
 ```
@@ -52,11 +52,11 @@ pkg install -y python python-cryptography openssl curl
 pip install mitmproxy                 # mitmproxy_rs Android wheel may fail; laptop/VPS fallback
 # if Rust needed: pkg install -y rust binutils && pip install mitmproxy   (slow, not guaranteed)
 
-cd ~/agentcassette                       # extracted verified agentcassette.tgz
+cd ~/cassetteagent                       # extracted verified cassetteagent.tgz
 unset NO_PROXY no_proxy
 
-./agentcassette/verify_bundle.sh agentcassette.tgz <sha256>   # (1)
-./agentcassette/preflight.sh                                # (2)
+./cassetteagent/verify_bundle.sh cassetteagent.tgz <sha256>   # (1)
+./cassetteagent/preflight.sh                                # (2)
 ./smoke.sh                                               # (3)
 # paste: (4) smoke_report.txt + preflight_report.txt
 ```

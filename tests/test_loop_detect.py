@@ -1,10 +1,10 @@
-"""Tests for agentcassette.loop_detect. Synthetic WalCalls; no network; no mitmproxy; pure."""
+"""Tests for cassetteagent.loop_detect. Synthetic WalCalls; no network; no mitmproxy; pure."""
 from __future__ import annotations
 
 import unittest
 
-from agentcassette.loop_detect import detect_loop
-from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from cassetteagent.loop_detect import detect_loop
+from cassetteagent.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 URL = "https://api.example.com/tool"
 BODY_SHA = "deadbeef"

@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from agentcassette.breaker import CircuitBreaker, TokenBurn, _tokens
-from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from cassetteagent.breaker import CircuitBreaker, TokenBurn, _tokens
+from cassetteagent.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 URL = "https://x"
 

@@ -15,8 +15,8 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.replay import ReplayMiss, Replayer
-from agentcassette.wal import sha256_hex
+from cassetteagent.replay import ReplayMiss, Replayer
+from cassetteagent.wal import sha256_hex
 
 URL = "https://api.anthropic.com/v1/messages"
 BODY = b'{"messages":[]}'
@@ -138,7 +138,7 @@ class ReplayIncompleteTests(unittest.TestCase):
             request_line(0),
             response_line(1, 0, inner=self._inner("abc"), body_complete=True, truncated=False, streamed=True),
         ])
-        calls = __import__("agentcassette.wal", fromlist=["load_calls"]).load_calls(p)
+        calls = __import__("cassetteagent.wal", fromlist=["load_calls"]).load_calls(p)
         rec = calls[0].response
         assert rec is not None
         self.assertIs(rec.body_complete, True)

@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import unittest
 
-from agentcassette.workspace import UnsafePath, snapshot_workspace, restore_snapshot
+from cassetteagent.workspace import UnsafePath, snapshot_workspace, restore_snapshot
 
 
 @unittest.skipIf(os.name == "nt", "Windows does not provide the required dir_fd/O_NOFOLLOW traversal")

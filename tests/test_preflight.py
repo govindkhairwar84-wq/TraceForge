@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from agentcassette import preflight
+from cassetteagent import preflight
 
 
 class PreflightHelpersTests(unittest.TestCase):

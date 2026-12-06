@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import unittest
 
-from agentcassette.replay import match_key_normalized, normalize_for_match
-from agentcassette.wal import match_key, sha256_hex
+from cassetteagent.replay import match_key_normalized, normalize_for_match
+from cassetteagent.wal import match_key, sha256_hex
 
 URL = "https://api.anthropic.com/v1/messages"
 METHOD = "POST"

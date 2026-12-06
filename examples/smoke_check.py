@@ -1,10 +1,10 @@
-"""Assert core AgentCassette smoke invariants on a recorded WAL. No external calls."""
+"""Assert core CassetteAgent smoke invariants on a recorded WAL. No external calls."""
 from __future__ import annotations
 
 import json
 import sys
 
-from agentcassette.wal import load_calls
+from cassetteagent.wal import load_calls
 
 EXPECTED = "hello world"
 

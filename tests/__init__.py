@@ -1,1 +1,1 @@
-"""Tests for agentcassette."""
+"""Tests for cassetteagent."""

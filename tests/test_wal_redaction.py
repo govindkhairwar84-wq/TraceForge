@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from agentcassette.wal import WalWriter
+from cassetteagent.wal import WalWriter
 
 FAKE = "FAKE-CREDENTIAL-NOT-REAL"
 

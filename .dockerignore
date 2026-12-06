@@ -12,7 +12,7 @@ venv
 *_report.txt
 preflight_report.txt
 smoke_report.txt
-agentcassette.wal
+cassetteagent.wal
 PROBLEM_LOG.md
 *.tgz
 tests
