@@ -303,7 +303,10 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
         with open(entry, "w") as fh:
             fh.write(
                 "from cassetteagent.native_live_fork_mitm import NativeLiveForkAddon\n"
-                f"addons = [NativeLiveForkAddon({src!r}, at=1, child_wal={child!r}, trigger_url_substring='/trigger')]\n"
+                "class _Diag(NativeLiveForkAddon):\n"
+                "    def done(self):\n"
+                "        super().done(); print('ADDON_DONE_ERRORS', self.errors, flush=True)\n"
+                f"addons = [_Diag({src!r}, at=1, child_wal={child!r}, trigger_url_substring='/trigger')]\n"
             )
         env = dict(os.environ, PYTHONPATH=repo + os.pathsep + os.environ.get("PYTHONPATH", ""))
         with open(log_path, "wb") as log:
@@ -346,8 +349,8 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
                 if os.name == "nt":
                     # Windows terminate() is a hard kill that skips mitmproxy's
                     # graceful shutdown (addon done() finalizes the child WAL);
-                    # CTRL_BREAK_EVENT in its own process group is graceful.
-                    proc.send_signal(signal.CTRL_BREAK_EVENT)
+                    # SIGINT (Ctrl+C) in its own process group is the graceful path.
+                    proc.send_signal(signal.SIGINT)
                 else:
                     proc.terminate()
             except Exception:
