@@ -47,7 +47,7 @@ class TOCTOURegressionTests(unittest.TestCase):
         real = ws._scan_tree; calls = {"n": 0}
         def racing(root, *a, **k):
             e = real(root, *a, **k)
-            if os.path.abspath(root) == os.path.abspath(src):
+            if os.path.realpath(root) == os.path.realpath(src):
                 calls["n"] += 1
                 if calls["n"] == 2:           # after src_sha_before + `_scan_tree(src)`, before copy
                     _write(victim, b"MUTATED")
@@ -68,7 +68,7 @@ class TOCTOURegressionTests(unittest.TestCase):
             return chunk
         with mock.patch.object(ws.os, "read", racing_read):
             with self.assertRaises(UnsafePath):
-                _read_regular(victim)
+                _read_regular(os.path.realpath(victim))
 
     def test_same_owner_mutation_with_restored_mtime_still_detected(self) -> None:
         tmp = self._tmp(); src, victim = _src(tmp, content=b"AAAAAAAA")
@@ -84,7 +84,7 @@ class TOCTOURegressionTests(unittest.TestCase):
             return chunk
         with mock.patch.object(ws.os, "read", racing_read):
             with self.assertRaises(UnsafePath):
-                _read_regular(victim)
+                _read_regular(os.path.realpath(victim))
 
     def test_symlink_replacement_attempt_rejected(self) -> None:
         tmp = self._tmp(); src, victim = _src(tmp); dst = os.path.join(tmp, "dst")
@@ -92,7 +92,7 @@ class TOCTOURegressionTests(unittest.TestCase):
         real = ws._scan_tree
         def racing(root, *a, **k):
             e = real(root, *a, **k)
-            if os.path.abspath(root) == os.path.abspath(src) and os.path.lexists(victim) and not os.path.islink(victim):
+            if os.path.realpath(root) == os.path.realpath(src) and os.path.lexists(victim) and not os.path.islink(victim):
                 os.unlink(victim); os.symlink(secret, victim)
             return e
         with mock.patch.object(ws, "_scan_tree", racing):
@@ -107,7 +107,7 @@ class TOCTOURegressionTests(unittest.TestCase):
         real_scan = ws._scan_tree
         def racing(root, *a, **k):
             e = real_scan(root, *a, **k)
-            if os.path.abspath(root) == os.path.abspath(src):
+            if os.path.realpath(root) == os.path.realpath(src):
                 # attempt to swap a regular file for a directory with same name
                 try:
                     os.unlink(victim); os.makedirs(victim)
@@ -395,8 +395,9 @@ class TOCTOURegressionTests(unittest.TestCase):
         good = os.path.join(root, "sub", "final", "f"); _write(good, b"OK")
         outside = os.path.join(tmp, "outside"); os.makedirs(outside)
         os.symlink(outside, os.path.join(root, "link"))
-        for path, raises in ((good, False), (os.path.join(root, "missing"), True),
-                             (os.path.join(root, "link", "x"), True)):
+        for path, raises, resolve in ((good, False, True), (os.path.join(root, "missing"), True, True),
+                             (os.path.join(root, "link", "x"), True, False)):
+            read_path = os.path.realpath(path) if resolve else path
             opened: list[int] = []; closed: list[int] = []
             real_open = ws.os.open; real_close = ws.os.close
             def track_open(*a, **k):
@@ -406,9 +407,9 @@ class TOCTOURegressionTests(unittest.TestCase):
             with mock.patch.object(ws.os, "open", track_open), mock.patch.object(ws.os, "close", track_close):
                 if raises:
                     with self.assertRaises(Exception):
-                        _read_regular(path)
+                        _read_regular(read_path)
                 else:
-                    self.assertEqual(_read_regular(path), b"OK")
+                    self.assertEqual(_read_regular(read_path), b"OK")
             self.assertTrue(opened)
             self.assertEqual(sorted(opened), sorted(closed), f"descriptor leak for {path!r}")
 
