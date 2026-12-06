@@ -4,6 +4,14 @@ Replay original calls through explicit Step N boundary; forward Step N+1 onward 
 injected local `upstream`; restore selected workspace snapshot BEFORE live execution; write a
 CHILD WAL with correct `forked_from`. Original WAL byte-for-byte unchanged. No live-N+1 fake
 success; no zero-duplicate-side-effects claim. `http-only` default.
+
+Mitigation (not a guarantee): live requests with side-effect-capable methods
+get a deterministic `Idempotency-Key` header derived from the source WAL
+hash, boundary step, and recorded seq, unless the caller already supplied
+one. Re-running the same fork therefore reuses the same key, so an upstream
+that honours idempotency keys can deduplicate a repeated live call. This
+does not make local tool effects, non-idempotent APIs, or external systems
+exactly-once.
 """
 from __future__ import annotations
 
@@ -26,6 +34,30 @@ from .workspace import WorkspaceSnapshot, restore_snapshot
 
 # upstream: (method, url, headers, body) -> LiveResponse
 Upstream = Callable[[str, str, dict[str, str], bytes], "LiveResponse"]
+
+IDEMPOTENCY_HEADER = "Idempotency-Key"
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _with_idempotency_key(headers: dict[str, str], method: str, key: str) -> dict[str, str]:
+    """Copy headers, adding a deterministic Idempotency-Key for unsafe methods.
+
+    Safe methods (GET/HEAD/OPTIONS) and requests that already carry an
+    idempotency key (any casing) are returned unchanged apart from the copy.
+    """
+    out = dict(headers or {})
+    if str(method).upper() in _SAFE_METHODS:
+        return out
+    if any(k.lower() == IDEMPOTENCY_HEADER.lower() for k in out):
+        return out
+    out[IDEMPOTENCY_HEADER] = key
+    return out
+
+
+def _live_idempotency_key(source_sha256: str, at: int, seq: int, event_id: str | None) -> str:
+    """Stable across re-runs of the same fork (same source WAL, boundary, seq)."""
+    material = f"{source_sha256}:{at}:{seq}:{event_id or ''}".encode()
+    return hashlib.sha256(material).hexdigest()
 
 
 @dataclass
@@ -120,6 +152,9 @@ def live_fork(
             # live N+1 onward -> injected local upstream
             for call in live_after:
                 method, url, headers, body = _req_view(call)
+                headers = _with_idempotency_key(
+                    headers, method,
+                    _live_idempotency_key(original_sha256, at, call.request.seq, call.request.event_id))
                 # request-first: the child WAL records the call before the upstream side effect
                 s = w.write_request(kind=kind, method=method, url=url, headers=headers, body=body)
                 resp = upstream(method, url, headers, body)

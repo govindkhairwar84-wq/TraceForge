@@ -84,6 +84,35 @@ class NativeLiveForkTests(unittest.TestCase):
         self.assertEqual(raw[0]["forked_from"]["wal_sha256"], a.original_sha256)
         self.assertEqual(a.errors, [])
 
+    def test_live_post_gets_idempotency_key_get_does_not(self) -> None:
+        p = os.path.join(self.tmp, "post_src.wal")
+        with WalWriter(p, run_id="r") as w:
+            s1 = w.write_request(kind="http", method="GET", url=TRIG, body=None, step=1)
+            w.write_response(parent_seq=s1, kind="http", status=200, body=b"a", step=1)
+            s2 = w.write_request(kind="http", method="POST", url=L1, body=b"pay", step=2)
+            w.write_response(parent_seq=s2, kind="http", status=200, body=b"r2", step=2)
+            s3 = w.write_request(kind="http", method="GET", url=L2, body=None, step=3)
+            w.write_response(parent_seq=s3, kind="http", status=200, body=b"r3", step=3)
+        child = os.path.join(self.tmp, "post_child.wal")
+        a = NativeLiveForkAddon(p, at=1, child_wal=child, trigger_url_substring="/trigger")
+        trig = FakeFlow(TRIG)
+        a.request(trig)  # rewritten to recorded POST; key injected before native forwarding
+        self.assertEqual(trig.request.method, "POST")
+        idem = trig.request.headers.get("Idempotency-Key")
+        self.assertTrue(idem)
+        trig.response = FakeResponse(201, b"live1")
+        a.response(trig)
+        f2 = FakeFlow(L2)
+        a.request(f2)
+        self.assertNotIn("Idempotency-Key", f2.request.headers)  # safe GET untouched
+        f2.response = FakeResponse(200, b"live2")
+        a.response(f2)
+        a.done()
+        raw = [json.loads(l) for l in Path(child).read_text(encoding="utf-8").splitlines() if l.strip()]
+        post_req = next(r for r in raw if r.get("request", {}).get("method") == "POST")
+        self.assertEqual(post_req["request"]["headers"].get("Idempotency-Key"), idem)  # recorded as forwarded
+        self.assertEqual(a.errors, [])
+
     def test_recorded_error_in_prefix_connection_reset(self) -> None:
         # source with recorded error in prefix before N
         p = os.path.join(self.tmp, "err.wal")

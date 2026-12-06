@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Live fork now adds a deterministic `Idempotency-Key` header to live
+  requests with side-effect-capable methods (both injected-upstream and
+  native mitmproxy paths; caller-supplied keys preserved, safe methods
+  untouched). Re-running the same fork reuses the same key so an upstream
+  honouring idempotency keys can deduplicate it. This is a mitigation,
+  not a zero-duplicate guarantee (see `PROBLEM_LOG.md` TF-15).
+- Package metadata: switched `pyproject.toml` license to the SPDX string
+  form (`license = "MIT"`, build requires `setuptools>=77`), removing the
+  setuptools deprecation warning.
+
 ## v0.1.1
 
 - Test cleanup: replaced unclosed `open()` calls in tests with `pathlib`

@@ -25,7 +25,7 @@ from .fork import (
     _raw_body,
 )
 from .forked_from import add_forked_from_in_band
-from .live_fork import _atomic_create_no_overwrite
+from .live_fork import _atomic_create_no_overwrite, _with_idempotency_key
 from .proxy import _EventWalWriter, _event_id
 from .wal import WalCall, WalWriter, _norm_headers
 from .workspace import WorkspaceSnapshot, restore_snapshot
@@ -85,6 +85,7 @@ class NativeLiveForkAddon:
         self._child_tmp: str | None = None
         self._writer: WalWriter | None = None
         self._pending: dict[str, int] = {}          # event_id -> request seq (request-first)
+        self._live_occurrences: dict[str, int] = {}  # (method,url,body-hash) -> live occurrence count
         self._original_bytes: bytes | None = None
         self._original_sha256: str | None = None
         self._forked_from: dict[str, Any] | None = None
@@ -120,12 +121,33 @@ class NativeLiveForkAddon:
         if eid in self._pending:
             return                              # already written for this flow
         req = flow.request
+        hdrs = _hdrs(req.headers)
+        keyed = _with_idempotency_key(hdrs, req.method, "")  # probe: adds header only if applicable
+        if "Idempotency-Key" in keyed and not any(k.lower() == "idempotency-key" for k in hdrs):
+            idem = self._live_idempotency_key(req.method, req.url, req.content or b"")
+            try:
+                req.headers["Idempotency-Key"] = idem  # forwarded natively by mitmproxy
+                hdrs["Idempotency-Key"] = idem
+            except Exception:
+                pass  # header injection best-effort; recording below still proceeds
         seq = self._writer.write_request(kind=self.kind, method=req.method, url=req.url,
-                                         headers=_norm_headers(_hdrs(req.headers)),
+                                         headers=_norm_headers(hdrs),
                                          body=req.content or b"", event_id=eid)
         self._pending[eid] = seq
 
+    def _live_idempotency_key(self, method: str, url: str, body: bytes) -> str:
+        """Deterministic per live occurrence: re-running this fork reuses the key.
+
+        Occurrence counting keeps two identical live POSTs in one fork run
+        distinct, while a re-run in the same order reproduces the same keys.
+        """
+        base = f"{self._original_sha256}:{self.at}:{method.upper()}:{url}:{hashlib.sha256(body or b'').hexdigest()}"
+        n = self._live_occurrences.get(base, 0)
+        self._live_occurrences[base] = n + 1
+        return hashlib.sha256(f"{base}:{n}".encode()).hexdigest()
+
     def _begin(self, flow: Any) -> None:
+        self._live_occurrences = {}
         # read ORIGINAL once; never modify; verify sha
         with open(self.source_wal, "rb") as fh:
             self._original_bytes = fh.read()
@@ -248,6 +270,7 @@ class NativeLiveForkAddon:
             pass
         self._child_tmp = None
         self._pending.clear()
+        self._live_occurrences = {}
         self._started = False
 
     @property

@@ -53,3 +53,29 @@ jobs:
           bash smoke.sh
       - name: Full unittest suite on proxy environment (skips explicit)
         run: python3 -m unittest discover -s tests -t . -v
+
+  windows-proxy:
+    name: windows proxy extra + smoke
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (official, verified tag)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (official, verified tag)
+        with:
+          python-version: "3.11"
+      - name: Install proxy extra (mitmproxy; no API keys)
+        run: python -m pip install -e '.[proxy]'
+      - name: Verify mitmdump availability
+        run: mitmdump --version
+      - name: Smoke (local dummy only; no external API; Git Bash)
+        shell: bash
+        env:
+          REPORT: ${{ runner.temp }}/smoke_report_windows.txt
+          WAL: ${{ runner.temp }}/cassetteagent-smoke-windows.wal
+          MITM_LOG: ${{ runner.temp }}/cassetteagent-mitmdump-windows.log
+        run: |
+          unset NO_PROXY no_proxy NVIDIA_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY || true
+          command -v python3 >/dev/null 2>&1 || { mkdir -p "$HOME/bin"; ln -sf "$(command -v python)" "$HOME/bin/python3"; export PATH="$HOME/bin:$PATH"; }
+          bash smoke.sh
+          cat "$REPORT" || true
+      - name: Full unittest suite on Windows proxy environment (skips explicit)
+        run: python -m unittest discover -s tests -t . -v

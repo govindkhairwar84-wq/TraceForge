@@ -77,6 +77,41 @@ class LiveForkTests(unittest.TestCase):
         self.assertEqual(lines[0]["forked_from"]["wal_sha256"], res.forked_from["wal_sha256"])
         self.assertTrue(os.path.exists(res.sidecar))
 
+    def test_live_post_gets_deterministic_idempotency_key(self) -> None:
+        # side-effect-capable live POST gets a stable Idempotency-Key so a
+        # re-run of the same fork can be deduplicated by an upstream that
+        # honours it; safe GETs are left untouched; caller keys preserved.
+        def build(path, post_headers=None):
+            with WalWriter(path, run_id="r") as w:
+                s1 = w.write_request(kind="http", method="GET", url=URL1, body=None, step=1)
+                w.write_response(parent_seq=s1, kind="http", status=200, body=b"a1", step=1)
+                s2 = w.write_request(kind="http", method="POST", url=URL2, body=b"pay", step=2, headers=post_headers or {})
+                w.write_response(parent_seq=s2, kind="http", status=200, body=b"a2", step=2)
+                s3 = w.write_request(kind="http", method="GET", url=URL3, body=None, step=3)
+                w.write_response(parent_seq=s3, kind="http", status=200, body=b"a3", step=3)
+
+        def run(src, child):
+            seen = []
+            def upstream(method, url, headers, body):
+                seen.append((method, url, dict(headers)))
+                return LiveResponse(status=200, headers={}, body=b"live")
+            live_fork(src, at=1, upstream=upstream, child_wal=child)
+            return seen
+
+        src = os.path.join(self.tmp, "idem_src.wal"); build(src)
+        seen = run(src, os.path.join(self.tmp, "idem_child1.wal"))
+        post = next(h for m, _u, h in seen if m == "POST")
+        get = next(h for m, _u, h in seen if m == "GET" and isinstance(h, dict))
+        self.assertTrue(post.get("Idempotency-Key"))
+        self.assertNotIn("Idempotency-Key", get)
+        # deterministic: same fork re-run reuses the same key
+        seen2 = run(src, os.path.join(self.tmp, "idem_child2.wal"))
+        self.assertEqual(next(h for m, _u, h in seen2 if m == "POST")["Idempotency-Key"], post["Idempotency-Key"])
+        # caller-supplied key is never overwritten
+        src2 = os.path.join(self.tmp, "idem_src2.wal"); build(src2, {"Idempotency-Key": "caller-key"})
+        seen3 = run(src2, os.path.join(self.tmp, "idem_child3.wal"))
+        self.assertEqual(next(h for m, _u, h in seen3 if m == "POST")["Idempotency-Key"], "caller-key")
+
     def test_explicit_step_boundary(self) -> None:
         calls = []
         def upstream(method, url, headers, body):

@@ -49,7 +49,12 @@ Known limits:
 - `ignore_fields` is empty by default. `model` and `messages` can never be
   ignored.
 - Forking is `http-only`. Local tool side effects (files, shell) are not
-  captured, so duplicate side effects are not prevented.
+  captured, so duplicate side effects are not prevented. Live requests with
+  side-effect-capable methods (not GET/HEAD/OPTIONS) do get a deterministic
+  `Idempotency-Key` header unless the caller already supplied one, so an
+  upstream that honours idempotency keys can deduplicate a repeated live
+  call across fork re-runs. That is a mitigation, not a zero-duplicate
+  guarantee for local tools, non-idempotent APIs, or external systems.
 - Workspace snapshot/restore rejects symlinks and pins source traversal,
   destination writes and restore renames with `dir_fd` + `O_NOFOLLOW` where the
   platform supports it. Restore re-checks the copied payload hash against the

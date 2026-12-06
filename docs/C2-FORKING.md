@@ -135,6 +135,14 @@ other tools outside the HTTP proxy are not automatically captured.
 Consequently:
 
 - HTTP replay alone does not guarantee zero duplicate side effects.
+- Mitigation, not a guarantee: live requests with side-effect-capable
+  methods (not GET/HEAD/OPTIONS) receive a deterministic `Idempotency-Key`
+  header in both live-fork paths (injected upstream and native mitmproxy),
+  derived from the source WAL and the live request's identity/occurrence,
+  unless the caller already supplied one. Re-running the same fork reuses
+  the same key, so an upstream that honours idempotency keys can
+  deduplicate the repeated live call. Local tool effects, non-idempotent
+  APIs, and external systems are still not made exactly-once.
 - Workspace snapshot restoration does not make arbitrary external operations
   reversible.
 - Idempotent tools, controlled agent resumption or explicit tool-event
