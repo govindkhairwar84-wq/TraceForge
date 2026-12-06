@@ -30,9 +30,9 @@ set_first_fail() { [ -z "$FIRST_FAIL" ] && FIRST_FAIL="$1"; }
 if ! command -v mitmdump >/dev/null 2>&1; then
   set_first_fail "mitmdump not found; pip install 'cassetteagent[proxy]' (non-root env)"
 fi
-if ! command -v openssl >/dev/null 2>&1; then
-  set_first_fail "openssl not found"
-fi
+# openssl is tried first for the dummy HTTPS cert below; when it is missing
+# or fails (e.g. Windows Git Bash without a usable openssl config), the cert
+# step falls back to Python cryptography (shipped with mitmproxy).
 
 # don't let proxy-bypass env route 127.0.0.1 around mitmproxy
 unset NO_PROXY no_proxy 2>/dev/null || true
@@ -107,8 +107,39 @@ trap 'cleanup; write_report' EXIT
 rm -f "$WAL"; : > "$WAL"
 
 # self-signed cert for local HTTPS dummy (upstream); mitmproxy re-signs for client with its own CA
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=127.0.0.1" \
-  -keyout "$CERTDIR/key.pem" -out "$CERTDIR/cert.pem" >/dev/null 2>&1 || set_first_fail "openssl cert generation failed"
+if command -v openssl >/dev/null 2>&1 && openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=127.0.0.1" \
+  -keyout "$CERTDIR/key.pem" -out "$CERTDIR/cert.pem" >/dev/null 2>"$CERTDIR/openssl.log"; then
+  :
+elif ! CERTDIR="$CERTDIR" python3 - <<'PYEOF'
+import datetime, ipaddress, os
+from cryptography import x509
+from cryptography.x509.oid import NameOID
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+certdir = os.environ["CERTDIR"]
+key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+now = datetime.datetime.now(datetime.timezone.utc)
+cert = (
+    x509.CertificateBuilder()
+    .subject_name(name)
+    .issuer_name(name)
+    .public_key(key.public_key())
+    .serial_number(x509.random_serial_number())
+    .not_valid_before(now - datetime.timedelta(minutes=5))
+    .not_valid_after(now + datetime.timedelta(days=1))
+    .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1")), x509.DNSName("localhost")]), critical=False)
+    .sign(key, hashes.SHA256())
+)
+with open(os.path.join(certdir, "key.pem"), "wb") as fh:
+    fh.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+with open(os.path.join(certdir, "cert.pem"), "wb") as fh:
+    fh.write(cert.public_bytes(serialization.Encoding.PEM))
+PYEOF
+then
+  set_first_fail "cert generation failed (openssl: $(head -n1 "$CERTDIR/openssl.log" 2>/dev/null || echo unavailable); python cryptography fallback also failed)"
+fi
 
 # --- local dummy servers (no external API) ---
 python3 "$ROOT/examples/smoke_server.py" --port "$SERVER_PORT" & SRV_HTTP=$!

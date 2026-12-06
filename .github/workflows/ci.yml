@@ -75,7 +75,7 @@ jobs:
         run: |
           unset NO_PROXY no_proxy NVIDIA_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY || true
           command -v python3 >/dev/null 2>&1 || { mkdir -p "$HOME/bin"; ln -sf "$(command -v python)" "$HOME/bin/python3"; export PATH="$HOME/bin:$PATH"; }
-          bash smoke.sh
+          bash smoke.sh || { echo "--- smoke report ---"; cat "$REPORT" || true; echo "--- mitmdump log ---"; cat "$MITM_LOG" || true; exit 1; }
           cat "$REPORT" || true
       - name: Full unittest suite on Windows proxy environment (skips explicit)
         run: python -m unittest discover -s tests -t . -v
