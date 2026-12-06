@@ -54,7 +54,7 @@ Known limits:
 |---|---|
 | Linux | Verified and covered by CI (Ubuntu; Python 3.11, 3.12 and 3.13 jobs pass). Python >= 3.11. |
 | macOS | Verified (CI) on Python 3.11, 3.12 and 3.13. Python >= 3.11. |
-| Windows | CI matrix passes for the non-workspace suite (record, replay, shrink, CLI). Workspace snapshot/restore is not available (needs `O_NOFOLLOW`/`O_DIRECTORY`), so its tests skip. File mode `0600` is not enforced. |
+| Windows | Unit tests pass in CI (314 pass, 66 skipped on Python 3.11/3.12/3.13). Workspace snapshot/restore is not available (needs `O_NOFOLLOW`/`O_DIRECTORY`), so its tests skip. File mode `0600` is not enforced. mitmproxy runtime is untested on Windows. |
 | Android / Termux | Runs on proot Debian (verified in this environment); not a claim of native Termux support. |
 
 The cross-platform matrix is an informational workflow (`continue-on-error`); a
