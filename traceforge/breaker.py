@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Iterable
 
 from .loop_detect import detect_loop
+from .loop_semantic import detect_error_loop
 from .wal import WalCall
 
 
@@ -124,12 +125,14 @@ def _sse_usage_tokens(body: str) -> int | None:
 class CircuitBreaker:
     """Offline circuit breaker over recorded WAL calls. `check(calls)`."""
 
-    def __init__(self, repeat: int = 3, token_budget: int | None = None, ignore_fields=()):
+    def __init__(self, repeat: int = 3, token_budget: int | None = None, ignore_fields=(),
+                 semantic: bool = False):
         if repeat < 1:
             raise ValueError("repeat must be >=1")
         self.repeat = repeat
         self.token_budget = token_budget
         self.ignore_fields = tuple(ignore_fields)
+        self.semantic = semantic
         self.frozen = False
 
     def check(self, calls: Iterable[WalCall]) -> int | None:
@@ -141,7 +144,8 @@ class CircuitBreaker:
             if spent > self.token_budget:
                 self.frozen = True
                 raise TokenBurn(f"token budget {self.token_budget} exceeded: {spent}")
-        idx = detect_loop(calls, repeat=self.repeat, ignore_fields=self.ignore_fields)
+        idx = (detect_error_loop(calls, repeat=self.repeat) if self.semantic
+               else detect_loop(calls, repeat=self.repeat, ignore_fields=self.ignore_fields))
         if idx is not None:
             self.frozen = True
             raise CircuitOpen(f"loop detected at index {idx}; repeat={self.repeat}")
