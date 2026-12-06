@@ -177,9 +177,16 @@ curl -sS -N -x "$PROXY" "$HTTP_BASE/stream"  -o /dev/null || { http_ok=0; set_fi
 [ "$http_ok" = 1 ] && HTTP_LEG="PASS"
 
 # --- HTTPS leg: TLS interception; client trusts mitmproxy CA; upstream self-signed ---
+# Windows curl uses Schannel, which fails when the mitmproxy CA cert's
+# revocation status is unknown; best-effort revocation keeps chain
+# verification against --cacert without rejecting unknown-revocation certs.
+CURL_REVOKE_BEST_EFFORT=""
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*) CURL_REVOKE_BEST_EFFORT="--ssl-revoke-best-effort" ;;
+esac
 https_ok=1
-curl -sS -x "$PROXY" "$HTTPS_BASE/nonstream" --cacert "$MITM_CA" -o /dev/null || { https_ok=0; set_first_fail "HTTPS leg curl nonstream failed"; }
-curl -sS -N -x "$PROXY" "$HTTPS_BASE/stream"  --cacert "$MITM_CA" -o /dev/null || { https_ok=0; set_first_fail "HTTPS leg curl stream failed"; }
+curl -sS -x "$PROXY" "$HTTPS_BASE/nonstream" --cacert "$MITM_CA" $CURL_REVOKE_BEST_EFFORT -o /dev/null || { https_ok=0; set_first_fail "HTTPS leg curl nonstream failed"; }
+curl -sS -N -x "$PROXY" "$HTTPS_BASE/stream"  --cacert "$MITM_CA" $CURL_REVOKE_BEST_EFFORT -o /dev/null || { https_ok=0; set_first_fail "HTTPS leg curl stream failed"; }
 [ "$https_ok" = 1 ] && HTTPS_LEG="PASS"
 
 sleep 1
