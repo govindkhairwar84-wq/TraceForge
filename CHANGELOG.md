@@ -11,6 +11,16 @@
 - Package metadata: switched `pyproject.toml` license to the SPDX string
   form (`license = "MIT"`, build requires `setuptools>=77`), removing the
   setuptools deprecation warning.
+- Windows: added a dedicated CI job (proxy extra + local smoke test) that
+  exercises the mitmproxy runtime on Windows — HTTP and HTTPS smoke legs
+  pass. The smoke script now falls back to Python `cryptography` for its
+  dummy certificate when `openssl` cannot generate one, and uses
+  best-effort revocation for Windows Schannel curl.
+- Native live fork: the child WAL is now snapshot-published as soon as
+  every expected post-boundary live response is recorded, instead of only
+  at shutdown, so a completed fork is not lost when mitmproxy is killed
+  (notably on Windows, where graceful shutdown signals are unreliable in
+  CI). Records after the snapshot are appended at `done()`.
 
 ## v0.1.1
 
