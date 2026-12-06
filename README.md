@@ -62,14 +62,18 @@ green matrix does not by itself claim provider compatibility.
 
 ## Quickstart: record
 
-Needs Python 3.11+ and `mitmproxy`.
+Needs Python 3.11+ and the proxy extra (`mitmproxy`).
 
 ```bash
-pip install mitmproxy
-export AGENTCASSETTE_WAL=run.wal
-export AGENTCASSETTE_ALLOWED_HOSTS=api.example.com   # only these hosts are recorded
-mitmdump -s agentcassette/mitm_entry.py -p 8080 &
+pip install "agentcassette[proxy]"
+# from a locally built wheel:
+# pip install "agentcassette-0.1.0-py3-none-any.whl[proxy]"
+agentcassette record --wal run.wal --hosts api.example.com
 ```
+
+`agentcassette record` starts `mitmdump` with the AgentCassette entry point and
+sets `AGENTCASSETTE_WAL` / `AGENTCASSETTE_ALLOWED_HOSTS` for you. Add
+`--port 8080` to change the listen port.
 
 Point your client at the proxy and trust the mitmproxy CA:
 
@@ -79,7 +83,7 @@ curl --cacert ~/.mitmproxy/mitmproxy-ca-cert.pem \
 ```
 
 Run `unset NO_PROXY no_proxy` first, or local hosts bypass the proxy.
-Hosts outside `AGENTCASSETTE_ALLOWED_HOSTS` are not recorded.
+Hosts outside `--hosts` are not recorded.
 
 ### Configuration (live recording)
 
