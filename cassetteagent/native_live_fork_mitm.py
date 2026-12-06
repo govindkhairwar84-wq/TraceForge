@@ -6,6 +6,10 @@ Native mitmproxy forwarding ONLY. No injected upstream callable.
 - `response`: record ACTUAL forwarded response into child WAL. `error`: recorded error (honest; not faked).
 - sequential incoming live requests forwarded natively + recorded. Original WAL byte-for-byte unchanged.
 - child WAL written atomically (temp + os.replace); on failure partial temp removed; original never touched.
+- once every expected recorded live response (the calls after the boundary)
+  has been recorded, a snapshot of the child WAL is published immediately —
+  the session does not have to survive until shutdown for the completed
+  fork to exist; records after that point are appended at `done()`.
 """
 from __future__ import annotations
 
@@ -86,6 +90,10 @@ class NativeLiveForkAddon:
         self._writer: WalWriter | None = None
         self._pending: dict[str, int] = {}          # event_id -> request seq (request-first)
         self._live_occurrences: dict[str, int] = {}  # (method,url,body-hash) -> live occurrence count
+        self._expected_live: int = 0                # recorded live calls after the boundary
+        self._live_recorded: int = 0                # live responses recorded so far
+        self._published: bool = False               # snapshot already published to child_wal
+        self._published_lines: int = 0              # complete WAL lines included in the snapshot
         self._original_bytes: bytes | None = None
         self._original_sha256: str | None = None
         self._forked_from: dict[str, Any] | None = None
@@ -148,6 +156,10 @@ class NativeLiveForkAddon:
 
     def _begin(self, flow: Any) -> None:
         self._live_occurrences = {}
+        self._expected_live = 0
+        self._live_recorded = 0
+        self._published = False
+        self._published_lines = 0
         # read ORIGINAL once; never modify; verify sha
         with open(self.source_wal, "rb") as fh:
             self._original_bytes = fh.read()
@@ -166,6 +178,7 @@ class NativeLiveForkAddon:
 
         # validate the post-boundary calls BEFORE mutating the workspace or creating a child
         live_after = _calls_after_boundary(self._original_bytes, self.source_wal, self.at, self.boundary)
+        self._expected_live = len(live_after)
 
         # restore workspace snapshot after validation, BEFORE live execution
         if self.restore_workspace and self.workspace_snapshot is not None and self.workspace_target is not None:
@@ -217,6 +230,9 @@ class NativeLiveForkAddon:
             raw_resp = resp.content or b""
             self._writer.write_response(parent_seq=s, kind=self.kind, status=resp.status_code,
                                         headers=_norm_headers(_hdrs(resp.headers)), body=raw_resp, event_id=ev)
+            self._live_recorded += 1
+            if self._expected_live and self._live_recorded >= self._expected_live and not self._published:
+                self._publish_snapshot()
         except Exception as e:
             self.errors.append(("response", repr(e)))
 
@@ -233,6 +249,36 @@ class NativeLiveForkAddon:
         except Exception as e:
             self.errors.append(("error", repr(e)))
 
+    def _publish_snapshot(self) -> None:
+        """Publish a snapshot of the in-progress child WAL to `child_wal`.
+
+        The writer stays open on the temp file; `done()` appends any later
+        records to the published child. No-overwrite semantics are kept.
+        """
+        if self._published or self._child_tmp is None or self._writer is None:
+            return
+        self._writer._fh.flush()
+        with open(self._child_tmp, "rb") as fh:
+            data = fh.read()
+        snap: str | None = None
+        try:
+            child_dir = os.path.dirname(self.child_wal) or "."
+            fd, snap = tempfile.mkstemp(prefix=".native-snap-", suffix=".wal", dir=child_dir)
+            os.close(fd)
+            with open(snap, "wb") as fh:
+                fh.write(data)
+            add_forked_from_in_band(snap, self._forked_from or {}, original_wal=self.source_wal)
+            _atomic_create_no_overwrite(snap, self.child_wal)
+            snap = None  # consumed by the atomic create
+            self._published = True
+            self._published_lines = data.count(b"\n")
+        finally:
+            if snap is not None and os.path.lexists(snap):
+                try:
+                    os.unlink(snap)
+                except OSError:
+                    pass
+
     # -- atomic finalize / cleanup --
     def done(self) -> None:
         try:
@@ -241,8 +287,20 @@ class NativeLiveForkAddon:
                 self._writer = None
             if self._child_tmp and self._started:
                 tmp = self._child_tmp
-                add_forked_from_in_band(tmp, self._forked_from or {}, original_wal=self.source_wal)
-                _atomic_create_no_overwrite(tmp, self.child_wal)  # no overwrite; original untouched
+                if self._published:
+                    # snapshot already published mid-session; append only the
+                    # records written after it (lines are self-contained JSONL)
+                    with open(tmp, "rb") as fh:
+                        extra = b"".join(fh.read().splitlines(keepends=True)[self._published_lines:])
+                    if extra:
+                        with open(self.child_wal, "ab") as fh:
+                            fh.write(extra)
+                            fh.flush()
+                            os.fsync(fh.fileno())
+                    os.unlink(tmp)
+                else:
+                    add_forked_from_in_band(tmp, self._forked_from or {}, original_wal=self.source_wal)
+                    _atomic_create_no_overwrite(tmp, self.child_wal)  # no overwrite; original untouched
                 self._child_tmp = None
             self._verify_original()
         except Exception as e:
@@ -271,6 +329,10 @@ class NativeLiveForkAddon:
         self._child_tmp = None
         self._pending.clear()
         self._live_occurrences = {}
+        self._expected_live = 0
+        self._live_recorded = 0
+        self._published = False
+        self._published_lines = 0
         self._started = False
 
     @property

@@ -358,6 +358,7 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
             try: proc.wait(timeout=10)
             except Exception: proc.kill()
             srv.shutdown()
+            srv.server_close()
 
         self.assertEqual(s_trig, 200, logtail())
         self.assertEqual(s2, 200, logtail())
