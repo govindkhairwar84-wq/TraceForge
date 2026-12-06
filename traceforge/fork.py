@@ -24,7 +24,14 @@ class Divergence(Exception):
 
 
 class ConnectionReset(Exception):
-    """RecordedError replayed in a fork -> connection reset/close. NOT a fake HTTP response."""
+    """RecordedError replayed in a fork -> connection reset/close. NOT a fake HTTP response.
+
+    The message is deliberately discarded: mitmproxy logs exception values, and the
+    recorded error text may contain body or header content.
+    """
+
+    def __init__(self, message: str = ""):
+        super().__init__(type(self).__name__)
 
 
 # Fork boundary kind — NEVER silently mix.
@@ -50,13 +57,24 @@ class ForkedFrom:
 
 
 def _load_calls_from_bytes(raw: bytes, source: str = "<wal>") -> list[WalCall]:
-    """Parse schema-valid records + `pair_calls` from raw bytes (no second file read). `WalSchemaError`."""
+    """Parse schema-valid records + `pair_calls` from raw bytes (no second file read).
+
+    Mirrors `wal.read_records` crash tolerance: a final line without a newline that is
+    not valid JSON is treated as a partial tail and ignored; every other line is strict.
+    """
     records = []
-    for line in raw.decode("utf-8").splitlines():
+    lines = raw.decode("utf-8").splitlines(keepends=True)
+    for lineno, line in enumerate(lines, start=1):
         s = line.strip()
         if not s:
             continue
-        records.append(record_from_dict(json.loads(s), source=source))
+        try:
+            d = json.loads(s)
+        except json.JSONDecodeError:
+            if lineno == len(lines) and not line.endswith(("\n", "\r")):
+                break
+            raise
+        records.append(record_from_dict(d, source=f"{source}:{lineno}"))
     return pair_calls(records)
 
 

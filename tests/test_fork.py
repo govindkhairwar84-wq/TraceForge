@@ -74,6 +74,13 @@ class ForkTests(unittest.TestCase):
         self.assertEqual(fork(p, at=1, edit={"body": b"EDITED"}).step_n_body_bytes(), b"EDITED")
         self.assertEqual(fork(p, at=1, edit={"body": "EDITED"}).step_n_body_bytes(), b"EDITED")
 
+    def test_partial_trailing_wal_line_ignored_like_wal_reader(self) -> None:
+        with open(self.path, "ab") as fh:
+            fh.write(b'{"v":1,"seq":99,"phase":"req')     # crash-truncated tail, no newline
+        fr = fork(self.path, at=3)
+        self.assertEqual(fr.prefix_len, 2)
+        self.assertEqual(fr._n_call.request.seq, 4)
+
     def test_recorded_error_prefix_connection_reset(self) -> None:
         p = os.path.join(self._tmp.name, "err.wal")
         w = _EventWalWriter(p, run_id="r", assign_step=True)
@@ -84,6 +91,11 @@ class ForkTests(unittest.TestCase):
         fr = fork(p, at=2, boundary="seq")  # seq=2 request-only N; recorded-error step0 in prefix
         with self.assertRaises(ConnectionReset):
             fr.replay_prefix("GET", URL)
+
+    def test_connection_reset_does_not_retain_or_render_message(self) -> None:
+        exc = ConnectionReset("FAKE-SECRET-NOT-REAL")
+        self.assertEqual(str(exc), "ConnectionReset")
+        self.assertNotIn("FAKE-SECRET-NOT-REAL", repr(exc))
 
 
 if __name__ == "__main__":
