@@ -225,7 +225,8 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
             w.write_response(parent_seq=s2, kind="http", status=200, body=b"r2", step=2)
             s3 = w.write_request(kind="http", method="GET", url=f"http://127.0.0.1:{port}/live2", body=None, step=3)
             w.write_response(parent_seq=s3, kind="http", status=200, body=b"r3", step=3)
-        before = open(src, "rb").read()
+        with open(src, "rb") as fh:
+            before = fh.read()
 
         entry = os.path.join(tmp, "entry.py")
         with open(entry, "w") as fh:
