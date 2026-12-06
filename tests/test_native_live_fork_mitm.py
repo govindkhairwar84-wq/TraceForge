@@ -252,6 +252,7 @@ if __name__ == "__main__":
 
 # --- real mitmdump + local fake upstream integration (skipped if mitmdump unavailable) ---
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -307,7 +308,8 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=repo + os.pathsep + os.environ.get("PYTHONPATH", ""))
         with open(log_path, "wb") as log:
             proc = subprocess.Popen([MITMDUMP, "-s", entry, "--listen-host", "127.0.0.1", "--listen-port", str(proxy_port)],
-                                    stdout=log, stderr=log, env=env)
+                                    stdout=log, stderr=log, env=env,
+                                    creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
 
         def logtail() -> str:
             try:
@@ -340,8 +342,17 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
             s2 = via_proxy(f"http://127.0.0.1:{port}/live2")
             time.sleep(0.5)          # let the response hook flush before shutdown
         finally:
-            proc.terminate()
-            try: proc.wait(timeout=5)
+            try:
+                if os.name == "nt":
+                    # Windows terminate() is a hard kill that skips mitmproxy's
+                    # graceful shutdown (addon done() finalizes the child WAL);
+                    # CTRL_BREAK_EVENT in its own process group is graceful.
+                    proc.send_signal(signal.CTRL_BREAK_EVENT)
+                else:
+                    proc.terminate()
+            except Exception:
+                pass
+            try: proc.wait(timeout=10)
             except Exception: proc.kill()
             srv.shutdown()
 
