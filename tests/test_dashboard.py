@@ -1,8 +1,8 @@
 """C5 dashboard. Synthetic; no external."""
 from __future__ import annotations
 import unittest
-from traceforge.dashboard import render_pr_comment, render_trace_html, render_trace_markdown
-from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from agentcassette.dashboard import render_pr_comment, render_trace_html, render_trace_markdown
+from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 
 def mk(seq=0, url="https://x", status=200, headers=None):
@@ -14,7 +14,7 @@ class DashTests(unittest.TestCase):
     def test_views_and_redaction_and_pr(self):
         c=mk(headers={"Authorization":"Bearer secret","x":"1"})
         md=render_trace_markdown([c]); h=render_trace_html([c]); pr=render_pr_comment([c])
-        self.assertIn("https://x",md); self.assertIn("<table",h); self.assertIn("TraceForge",pr)
+        self.assertIn("https://x",md); self.assertIn("<table",h); self.assertIn("AgentCassette",pr)
         self.assertNotIn("Bearer secret",h); self.assertNotIn("Bearer secret",md)
         self.assertIn("no zero-duplicate", render_pr_comment({"original":50,"shrunk":2,"dropped_incomplete":0,"out_wal":"x.wal"}))
     def test_html_escape(self):

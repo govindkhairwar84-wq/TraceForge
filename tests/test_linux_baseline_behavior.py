@@ -29,7 +29,7 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
 
     def test_actual_mitm_entry_module_loads(self) -> None:
         r = _run([sys.executable, "-c",
-                  "import traceforge.mitm_entry as m; assert hasattr(m,'addons'); assert hasattr(m,'load'); print('ok')"],
+                  "import agentcassette.mitm_entry as m; assert hasattr(m,'addons'); assert hasattr(m,'load'); print('ok')"],
                  cwd=ROOT)
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         self.assertIn("ok", r.stdout)
@@ -46,7 +46,7 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
         env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
         env["HOME"] = home; env["REPORT"] = os.path.join(tmp, "preflight_report.txt")
         env.pop("NO_PROXY", None); env.pop("no_proxy", None)
-        r = _run(["bash", os.path.join(ROOT, "traceforge", "preflight.sh")], env=env)
+        r = _run(["bash", os.path.join(ROOT, "agentcassette", "preflight.sh")], env=env)
         # preflight runs; checks emitted; no secrets; controlled temp only
         self.assertIn("not_root", (r.stdout + r.stderr))
         self.assertTrue(os.path.exists(env["REPORT"]))
@@ -59,7 +59,7 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
         os.chmod(os.path.join(bindir, "id"), 0o755); os.chmod(os.path.join(bindir, "mitmdump"), 0o755)
         env = dict(os.environ); env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
         env["HOME"] = tmp; env["REPORT"] = os.path.join(tmp, "r.txt"); env.pop("NO_PROXY", None); env.pop("no_proxy", None)
-        r = _run(["bash", os.path.join(ROOT, "traceforge", "preflight.sh")], env=env)
+        r = _run(["bash", os.path.join(ROOT, "agentcassette", "preflight.sh")], env=env)
         self.assertIn("not_root: FAIL", r.stdout + r.stderr)
         self.assertNotEqual(r.returncode, 0)
 
@@ -77,7 +77,7 @@ class LinuxBaselineBehaviorTests(unittest.TestCase):
         if r.returncode != 0:
             self.skipTest("local core install unavailable in this env: " + r.stderr[-200:])
         py = os.path.join(venv, "bin", "python")
-        check = _run([py, "-c", "import traceforge; print('ok')"])
+        check = _run([py, "-c", "import agentcassette; print('ok')"])
         self.assertEqual(check.returncode, 0, check.stderr[-500:])
 
     def test_proxy_extra_only_if_mitmproxy_available(self) -> None:

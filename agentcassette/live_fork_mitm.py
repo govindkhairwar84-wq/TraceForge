@@ -1,7 +1,7 @@
 """C2.6 Real Proxy Integration (minimal; no C1/C3 change; no redesign).
 
 `LiveForkAddon` is a real mitmproxy addon that triggers `live_fork` once inside an actual
-mitmproxy runtime, while a `TraceForgeRecorder` can record C1 WAL. No original-WAL write;
+mitmproxy runtime, while a `AgentCassetteRecorder` can record C1 WAL. No original-WAL write;
 no C3 touch; no external upstream here (caller injects `upstream`, e.g. a local fake upstream).
 """
 from __future__ import annotations
@@ -93,9 +93,9 @@ def make_addons(
     allow_all_hosts: bool = True,
     **kwargs: Any,
 ) -> list[Any]:
-    """Order: LiveForkAddon first; optional real C1 TraceForgeRecorder. No C3 touch."""
+    """Order: LiveForkAddon first; optional real C1 AgentCassetteRecorder. No C3 touch."""
     addons: list[Any] = [LiveForkAddon(source_wal, at=at, upstream=upstream, child_wal=child_wal, **kwargs)]
     if recorder_wal is not None:
-        from .proxy import TraceForgeRecorder
-        addons.append(TraceForgeRecorder(recorder_wal, allow_all_hosts=allow_all_hosts))
+        from .proxy import AgentCassetteRecorder
+        addons.append(AgentCassetteRecorder(recorder_wal, allow_all_hosts=allow_all_hosts))
     return addons

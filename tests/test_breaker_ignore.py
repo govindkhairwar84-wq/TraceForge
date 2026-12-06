@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from traceforge.breaker_addon import BreakerAddon
+from agentcassette.breaker_addon import BreakerAddon
 
 URL = "https://x"; CLIENT = "10.0.0.1"
 

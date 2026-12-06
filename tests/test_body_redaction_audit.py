@@ -10,8 +10,8 @@ import os
 import tempfile
 import unittest
 
-from traceforge.proxy import redact_headers
-from traceforge.wal import WalWriter, match_key, read_records, sha256_hex
+from agentcassette.proxy import redact_headers
+from agentcassette.wal import WalWriter, match_key, read_records, sha256_hex
 
 FAKE = "FAKE-CREDENTIAL-NOT-REAL"   # synthetic; never printed
 
@@ -27,7 +27,7 @@ class BodyRedactionAuditTests(unittest.TestCase):
         body = json.dumps({"api_key": FAKE, "password": FAKE, "nested": {"access_token": FAKE, "a": [{"secret": FAKE}]}}).encode()
         raw = self._write_request(body, headers={"Authorization": "Bearer " + FAKE})
         rec = raw[0]
-        # NOTE: `WalWriter` itself does NOT redact headers; `TraceForgeRecorder._redact` does (proxy path).
+        # NOTE: `WalWriter` itself does NOT redact headers; `AgentCassetteRecorder._redact` does (proxy path).
         # body NOT redacted:
         self.assertIn(FAKE, rec["request"]["body"])
         self.assertIn("api_key", rec["request"]["body"])

@@ -14,9 +14,9 @@ import os
 import tempfile
 import unittest
 
-from traceforge.fork import Divergence, ForkedReplayer
-from traceforge.replay import Replayer, ReplayMiss
-from traceforge.wal import WalWriter, sha256_hex
+from agentcassette.fork import Divergence, ForkedReplayer
+from agentcassette.replay import Replayer, ReplayMiss
+from agentcassette.wal import WalWriter, sha256_hex
 
 EMPTY_SHA = sha256_hex(b"")
 GET_URL = "https://api.example.com/empty"

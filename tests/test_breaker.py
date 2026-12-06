@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import unittest
 
-from traceforge.breaker import CircuitBreaker, CircuitBreakerHook, CircuitOpen, TokenBurn
-from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from agentcassette.breaker import CircuitBreaker, CircuitBreakerHook, CircuitOpen, TokenBurn
+from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 
 def failing(seq=0, url="https://x", method="GET", sha=None, body="x", status=500):
@@ -44,13 +44,13 @@ class BreakerTests(unittest.TestCase):
 
 
 class SyntheticCircuitFilterTests(unittest.TestCase):
-    """TF-13: synthetic 503 (X-TraceForge-Circuit: open) never enters CircuitBreakerHook accounting."""
+    """TF-13: synthetic 503 (X-AgentCassette-Circuit: open) never enters CircuitBreakerHook accounting."""
 
     def _synthetic(self, url="u"):
-        from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+        from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
         req = WalRequestRecord(seq=0, ts="", run_id="", kind="http", request=WalRequest(method="GET", url=url))
         resp = WalResponseRecord(seq=1, ts="", run_id="", kind="http", parent_seq=0,
-                                 response=WalResponse(status=503, headers={"X-TraceForge-Circuit": "open"}, body="circuit open"))
+                                 response=WalResponse(status=503, headers={"X-AgentCassette-Circuit": "open"}, body="circuit open"))
         return WalCall(request=req, response=resp)
 
     def test_synthetic_503_not_loop_or_token(self) -> None:
@@ -72,13 +72,13 @@ class HookTests(unittest.TestCase):
 
 
 class SyntheticCircuitFilterTests(unittest.TestCase):
-    """TF-13: synthetic 503 (X-TraceForge-Circuit: open) never enters CircuitBreakerHook accounting."""
+    """TF-13: synthetic 503 (X-AgentCassette-Circuit: open) never enters CircuitBreakerHook accounting."""
 
     def _synthetic(self, url="u"):
-        from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+        from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
         req = WalRequestRecord(seq=0, ts="", run_id="", kind="http", request=WalRequest(method="GET", url=url))
         resp = WalResponseRecord(seq=1, ts="", run_id="", kind="http", parent_seq=0,
-                                 response=WalResponse(status=503, headers={"X-TraceForge-Circuit": "open"}, body="circuit open"))
+                                 response=WalResponse(status=503, headers={"X-AgentCassette-Circuit": "open"}, body="circuit open"))
         return WalCall(request=req, response=resp)
 
     def test_synthetic_503_not_loop_or_token(self) -> None:

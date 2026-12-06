@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from traceforge.breaker import CircuitBreaker, TokenBurn, _tokens
-from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from agentcassette.breaker import CircuitBreaker, TokenBurn, _tokens
+from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 URL = "https://x"
 

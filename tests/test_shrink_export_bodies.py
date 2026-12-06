@@ -6,9 +6,9 @@ import os
 import tempfile
 import unittest
 
-from traceforge.replay import Replayer
-from traceforge.shrink_export import export_regression
-from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from agentcassette.replay import Replayer
+from agentcassette.shrink_export import export_regression
+from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 FAKE = "FAKE-CREDENTIAL-NOT-REAL"
 

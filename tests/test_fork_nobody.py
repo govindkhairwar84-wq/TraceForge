@@ -9,8 +9,8 @@ import os
 import tempfile
 import unittest
 
-from traceforge.fork import ForkedReplayer
-from traceforge.wal import WalWriter
+from agentcassette.fork import ForkedReplayer
+from agentcassette.wal import WalWriter
 
 URL = "https://api.example.com/empty"
 

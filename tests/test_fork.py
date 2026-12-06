@@ -5,8 +5,8 @@ import os
 import tempfile
 import unittest
 
-from traceforge.fork import ConnectionReset, Divergence, ForkedReplayer, fork
-from traceforge.proxy import _EventWalWriter
+from agentcassette.fork import ConnectionReset, Divergence, ForkedReplayer, fork
+from agentcassette.proxy import _EventWalWriter
 
 URL = "https://x"
 

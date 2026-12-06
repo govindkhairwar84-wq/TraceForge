@@ -17,25 +17,25 @@ Reports are sanitized: **no request/response bodies, headers or secrets**.
 
 ## Order
 
-1. **`./traceforge/verify_bundle.sh traceforge.tgz <sha256>`** — verify sha256 **first**; on `SHA MISMATCH, mat kholo` do **not** extract; `BUNDLE OK`.
-2. **`./traceforge/preflight.sh`** — checks only (no install, no changes); writes `preflight_report.txt`; exit non-zero on FAIL.
-   `python -m traceforge.preflight` is the cross-platform Python counterpart (non-root, Python version, mitmdump, ports, NO_PROXY).
+1. **`./agentcassette/verify_bundle.sh agentcassette.tgz <sha256>`** — verify sha256 **first**; on `SHA MISMATCH, mat kholo` do **not** extract; `BUNDLE OK`.
+2. **`./agentcassette/preflight.sh`** — checks only (no install, no changes); writes `preflight_report.txt`; exit non-zero on FAIL.
+   `python -m agentcassette.preflight` is the cross-platform Python counterpart (non-root, Python version, mitmdump, ports, NO_PROXY).
 3. **`./smoke.sh`** — HTTP + HTTPS legs, stream + non-stream; writes sanitized `smoke_report.txt`; `SMOKE OK`; exit 0 PASS / non-zero FAIL.
 4. **paste `smoke_report.txt` and `preflight_report.txt`.**
 
-(`preflight.sh` + `verify_bundle.sh` live inside `traceforge/`; smoke in project root.)
+(`preflight.sh` + `verify_bundle.sh` live inside `agentcassette/`; smoke in project root.)
 
 ---
 
 ## (a) laptop / VPS
 
 ```bash
-pip install 'traceforge[proxy]'      # mitmproxy + traceforge (+ openssl system pkg)
-cd ~/traceforge                       # or extract verified traceforge.tgz
+pip install 'agentcassette[proxy]'      # mitmproxy + agentcassette (+ openssl system pkg)
+cd ~/agentcassette                       # or extract verified agentcassette.tgz
 unset NO_PROXY no_proxy
 
-./traceforge/verify_bundle.sh traceforge.tgz <sha256>   # (1) if using bundle
-./traceforge/preflight.sh                                # (2)
+./agentcassette/verify_bundle.sh agentcassette.tgz <sha256>   # (1) if using bundle
+./agentcassette/preflight.sh                                # (2)
 ./smoke.sh                                               # (3)
 # paste: (4) smoke_report.txt + preflight_report.txt
 ```
@@ -52,11 +52,11 @@ pkg install -y python python-cryptography openssl curl
 pip install mitmproxy                 # mitmproxy_rs Android wheel may fail; laptop/VPS fallback
 # if Rust needed: pkg install -y rust binutils && pip install mitmproxy   (slow, not guaranteed)
 
-cd ~/traceforge                       # extracted verified traceforge.tgz
+cd ~/agentcassette                       # extracted verified agentcassette.tgz
 unset NO_PROXY no_proxy
 
-./traceforge/verify_bundle.sh traceforge.tgz <sha256>   # (1)
-./traceforge/preflight.sh                                # (2)
+./agentcassette/verify_bundle.sh agentcassette.tgz <sha256>   # (1)
+./agentcassette/preflight.sh                                # (2)
 ./smoke.sh                                               # (3)
 # paste: (4) smoke_report.txt + preflight_report.txt
 ```

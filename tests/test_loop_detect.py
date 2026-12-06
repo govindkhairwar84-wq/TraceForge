@@ -1,10 +1,10 @@
-"""Tests for traceforge.loop_detect. Synthetic WalCalls; no network; no mitmproxy; pure."""
+"""Tests for agentcassette.loop_detect. Synthetic WalCalls; no network; no mitmproxy; pure."""
 from __future__ import annotations
 
 import unittest
 
-from traceforge.loop_detect import detect_loop
-from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from agentcassette.loop_detect import detect_loop
+from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 URL = "https://api.example.com/tool"
 BODY_SHA = "deadbeef"

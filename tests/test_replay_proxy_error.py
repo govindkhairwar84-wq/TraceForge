@@ -10,7 +10,7 @@ import os
 import tempfile
 import unittest
 
-from traceforge.replay import RecordedError, ReplayMiss, Replayer
+from agentcassette.replay import RecordedError, ReplayMiss, Replayer
 
 URL = "https://api.example.com/x"
 

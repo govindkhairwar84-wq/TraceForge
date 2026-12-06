@@ -1,4 +1,4 @@
-"""Tests for traceforge.proxy streaming support (mitmproxy responseheaders + stream callable).
+"""Tests for agentcassette.proxy streaming support (mitmproxy responseheaders + stream callable).
 
 Synthetic flows; no network. mitmproxy semantics per requirement:
 - NOT flow.response.stream = True; stream = <callable(chunk: bytes) -> bytes>.
@@ -15,8 +15,8 @@ import unittest
 from dataclasses import dataclass, field
 from typing import Any
 
-from traceforge.proxy import TraceForgeRecorder
-from traceforge.wal import sha256_hex
+from agentcassette.proxy import AgentCassetteRecorder
+from agentcassette.wal import sha256_hex
 
 ALLOWED = "api.anthropic.com"
 URL = "https://api.anthropic.com/v1/messages"
@@ -55,7 +55,7 @@ class StreamingTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self._tmp.name, "run.wal")
-        self.rec = TraceForgeRecorder(self.path, run_id="t", allowed_hosts=[ALLOWED])
+        self.rec = AgentCassetteRecorder(self.path, run_id="t", allowed_hosts=[ALLOWED])
         self._recorders = [self.rec]
 
     def tearDown(self) -> None:

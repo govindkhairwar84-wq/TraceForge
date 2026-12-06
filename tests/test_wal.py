@@ -1,4 +1,4 @@
-"""Tests for traceforge.wal — versioned append-only JSONL WAL, request-first / response-later."""
+"""Tests for agentcassette.wal — versioned append-only JSONL WAL, request-first / response-later."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from traceforge.wal import (
+from agentcassette.wal import (
     REQUEST_PHASE,
     RESPONSE_PHASE,
     WAL_VERSION,
@@ -439,7 +439,7 @@ class WalFileModeTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Windows does not enforce POSIX 0600 file modes")
     def test_new_wal_created_owner_only_0600(self) -> None:
         import os, stat, tempfile
-        from traceforge.wal import WalWriter
+        from agentcassette.wal import WalWriter
         tmp = tempfile.mkdtemp(); p = os.path.join(tmp, "new.wal")
         with WalWriter(p, run_id="r"):
             pass

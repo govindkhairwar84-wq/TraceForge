@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-import traceforge.workspace as ws
-from traceforge.workspace import (
+import agentcassette.workspace as ws
+from agentcassette.workspace import (
     UnsafePath,
     _atomic_replace_dir,
     _read_regular,

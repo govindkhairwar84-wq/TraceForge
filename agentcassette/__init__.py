@@ -1,4 +1,4 @@
-"""traceforge — AI agent debugging/observability built on a versioned append-only JSONL WAL."""
+"""agentcassette — AI agent debugging/observability built on a versioned append-only JSONL WAL."""
 
 from __future__ import annotations
 

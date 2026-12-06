@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from traceforge.wal import WalWriter
+from agentcassette.wal import WalWriter
 
 FAKE = "FAKE-CREDENTIAL-NOT-REAL"
 

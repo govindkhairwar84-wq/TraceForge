@@ -1,4 +1,4 @@
-"""CLI tests for ``tf``. Synthetic WAL only; never starts mitmdump."""
+"""CLI tests for ``agentcassette``. Synthetic WAL only; never starts mitmdump."""
 from __future__ import annotations
 
 import io
@@ -9,7 +9,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from traceforge.cli import main
+from agentcassette.cli import main
 
 URL = "https://api.example.com/v1/messages"
 BODY_SECRET = "CLI-BODY-SECRET"
@@ -69,7 +69,7 @@ class CliTests(unittest.TestCase):
         with redirect_stdout(out), self.assertRaises(SystemExit) as cm:
             main(["--version"])
         self.assertEqual(cm.exception.code, 0)
-        self.assertIn("tf 0.1.0", out.getvalue())
+        self.assertIn("agentcassette 0.1.0", out.getvalue())
 
     def test_inspect_summary_never_prints_bodies_or_header_values(self) -> None:
         out = io.StringIO()
@@ -96,8 +96,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual(main(["inspect", bad]), 2)
         self.assertIn("invalid JSON", err.getvalue())
 
-    @mock.patch("traceforge.cli.subprocess.run")
-    @mock.patch("traceforge.cli.shutil.which", return_value="/fake/mitmdump")
+    @mock.patch("agentcassette.cli.subprocess.run")
+    @mock.patch("agentcassette.cli.shutil.which", return_value="/fake/mitmdump")
     def test_record_builds_mitmdump_command_and_env_without_running_it(self, _which, run) -> None:
         run.return_value = mock.Mock(returncode=0)
         self.assertEqual(main(["record", "--wal", "/tmp/out.wal", "--hosts", "a.com, b.com", "--port", "9090"]), 0)
@@ -107,14 +107,14 @@ class CliTests(unittest.TestCase):
         self.assertEqual(cmd[1], "-s")
         self.assertTrue(cmd[2].endswith("mitm_entry.py"))
         self.assertEqual(cmd[3:], ["-p", "9090"])
-        self.assertEqual(kwargs["env"]["TRACEFORGE_WAL"], "/tmp/out.wal")
-        self.assertEqual(kwargs["env"]["TRACEFORGE_ALLOWED_HOSTS"], "a.com,b.com")
+        self.assertEqual(kwargs["env"]["AGENTCASSETTE_WAL"], "/tmp/out.wal")
+        self.assertEqual(kwargs["env"]["AGENTCASSETTE_ALLOWED_HOSTS"], "a.com,b.com")
         self.assertFalse(kwargs.get("check", True))
 
     def test_record_without_mitmdump_fails_before_subprocess(self) -> None:
         err = io.StringIO()
-        with mock.patch("traceforge.cli.shutil.which", return_value=None), \
-             mock.patch("traceforge.cli.subprocess.run") as run, redirect_stderr(err):
+        with mock.patch("agentcassette.cli.shutil.which", return_value=None), \
+             mock.patch("agentcassette.cli.subprocess.run") as run, redirect_stderr(err):
             self.assertEqual(main(["record", "--wal", "x.wal", "--hosts", "a.com"]), 2)
         run.assert_not_called()
         self.assertIn("mitmdump not found", err.getvalue())

@@ -6,11 +6,11 @@ Component 1, record half. Uses **mitmproxy's addon API** (`request`, `response`,
 Behaviour
 ---------
 - **request-first**: on `request`, a request line is appended to the WAL
-  *immediately* (flushed + fsync'd by :class:`traceforge.wal.WalWriter`).
+  *immediately* (flushed + fsync'd by :class:`agentcassette.wal.WalWriter`).
 - **response-later**: on `response`, the matching response line is appended
   sharing the **same `event_id`** (and WAL `parent_seq` == request `seq`).
 - records **method, URL, headers, body, status code, duration**.
-- **binary bodies** preserved via existing :func:`traceforge.wal.encode_body`
+- **binary bodies** preserved via existing :func:`agentcassette.wal.encode_body`
   (utf-8 text as-is, binary base64 + sha256); no custom encoding.
 - **sensitive headers redacted** before recording (Authorization, Cookie,
   Set-Cookie, API keys, tokens/secrets, ...); configurable.
@@ -22,7 +22,7 @@ Behaviour
   recording never crashes the proxy (failures are collected in `errors`).
 
 No offline replay integration here; output is ordinary schema-valid WAL v1
-(extra `event_id` field is ignored by `traceforge.wal` readers).
+(extra `event_id` field is ignored by `agentcassette.wal` readers).
 """
 from __future__ import annotations
 
@@ -167,12 +167,12 @@ def _event_id(flow: Any) -> str:
     fid = getattr(flow, "id", None)
     if fid:
         return str(fid)
-    eid = getattr(flow, "_traceforge_event_id", None)
+    eid = getattr(flow, "_agentcassette_event_id", None)
     if eid:
         return str(eid)
     eid = uuid.uuid4().hex
     try:
-        setattr(flow, "_traceforge_event_id", eid)
+        setattr(flow, "_agentcassette_event_id", eid)
     except Exception:
         pass
     return eid
@@ -309,7 +309,7 @@ def _err_msg(err: Any) -> str:
 # mitmproxy addon
 # --------------------------------------------------------------------------- #
 
-class TraceForgeRecorder:
+class AgentCassetteRecorder:
     """mitmproxy addon recording HTTP exchanges into a WAL."""
 
     def __init__(
@@ -585,19 +585,33 @@ def _flow_error(flow: Any) -> WalError | None:
 addons: list[Any] = []
 
 
+def _env(name: str, default: str | None = None) -> str | None:
+    """Read AGENTCASSETTE_<name>, falling back to deprecated TRACEFORGE_<name>."""
+    value = os.environ.get("AGENTCASSETTE_" + name)
+    if value is None:
+        legacy = os.environ.get("TRACEFORGE_" + name)
+        if legacy is not None:
+            import warnings
+            warnings.warn(f"TRACEFORGE_{name} is deprecated; use AGENTCASSETTE_{name}",
+                          DeprecationWarning, stacklevel=2)
+            return legacy
+    return default if value is None else value
+
+
 def load(loader: Any) -> None:
     """mitmproxy entry point. Configure via env:
-    TRACEFORGE_WAL, TRACEFORGE_RUN_ID, TRACEFORGE_ALLOWED_HOSTS (csv),
-    TRACEFORGE_ALLOW_ALL_HOSTS, TRACEFORGE_KIND, TRACEFORGE_REDACTED_VALUE.
+    AGENTCASSETTE_WAL, AGENTCASSETTE_RUN_ID, AGENTCASSETTE_ALLOWED_HOSTS (csv),
+    AGENTCASSETTE_ALLOW_ALL_HOSTS, AGENTCASSETTE_KIND, AGENTCASSETTE_REDACTED_VALUE.
+    Legacy TRACEFORGE_* names remain as deprecated fallbacks.
     """
-    wal_path = os.environ.get("TRACEFORGE_WAL", "traceforge.wal")
-    run_id = os.environ.get("TRACEFORGE_RUN_ID") or None
-    allowed_env = os.environ.get("TRACEFORGE_ALLOWED_HOSTS", "").strip()
+    wal_path = _env("WAL", "agentcassette.wal")
+    run_id = _env("RUN_ID") or None
+    allowed_env = (_env("ALLOWED_HOSTS", "") or "").strip()
     allowed_hosts = [h.strip() for h in allowed_env.split(",") if h.strip()] if allowed_env else []
-    allow_all = os.environ.get("TRACEFORGE_ALLOW_ALL_HOSTS", "").lower() in ("1", "true", "yes", "on")
-    kind = os.environ.get("TRACEFORGE_KIND") or None
-    redacted_value = os.environ.get("TRACEFORGE_REDACTED_VALUE", DEFAULT_REDACTED_VALUE)
-    addons.append(TraceForgeRecorder(
+    allow_all = (_env("ALLOW_ALL_HOSTS", "") or "").lower() in ("1", "true", "yes", "on")
+    kind = _env("KIND") or None
+    redacted_value = _env("REDACTED_VALUE", DEFAULT_REDACTED_VALUE)
+    addons.append(AgentCassetteRecorder(
         wal_path,
         run_id=run_id,
         allowed_hosts=allowed_hosts,
@@ -610,20 +624,20 @@ def load(loader: Any) -> None:
 # running directly under `mitmdump -s proxy.py`, mitmproxy uses `load` + `addons`
 
 
-CIRCUIT_HEADER = "X-TraceForge-Circuit"
+CIRCUIT_HEADER = "X-AgentCassette-Circuit"
 
 
 def _is_synthetic_circuit(resp: Any) -> bool:
     """True only for a circuit response created by this process (in-process marker).
 
-    503 + ``X-TraceForge-Circuit`` alone is NOT trusted: upstream can spoof it.
+    503 + ``X-AgentCassette-Circuit`` alone is NOT trusted: upstream can spoof it.
     """
-    return resp is not None and bool(getattr(resp, "_traceforge_synthetic_circuit", False))
+    return resp is not None and bool(getattr(resp, "_agentcassette_synthetic_circuit", False))
 
 
 def _strip_circuit_header(resp: Any) -> None:
-    """Remove `X-TraceForge-Circuit` from an upstream response (never from our synthetic)."""
-    if resp is None or getattr(resp, "_traceforge_synthetic_circuit", False):
+    """Remove `X-AgentCassette-Circuit` from an upstream response (never from our synthetic)."""
+    if resp is None or getattr(resp, "_agentcassette_synthetic_circuit", False):
         return
     headers = getattr(resp, "headers", None)
     if not headers:

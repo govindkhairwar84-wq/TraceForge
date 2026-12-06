@@ -11,7 +11,7 @@ import os
 import tempfile
 import unittest
 
-from traceforge.proxy import TraceForgeRecorder
+from agentcassette.proxy import AgentCassetteRecorder
 
 from tests.test_proxy_streaming import ALLOWED, REQ_BODY, URL, StreamFlow, StreamRequest, StreamResponse
 
@@ -20,7 +20,7 @@ class StreamingTriggerTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self._tmp.name, "run.wal")
-        self.rec = TraceForgeRecorder(self.path, run_id="t", allowed_hosts=[ALLOWED])
+        self.rec = AgentCassetteRecorder(self.path, run_id="t", allowed_hosts=[ALLOWED])
 
     def tearDown(self) -> None:
         try:

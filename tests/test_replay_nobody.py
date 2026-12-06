@@ -8,8 +8,8 @@ import os
 import tempfile
 import unittest
 
-from traceforge.replay import Replayer, ReplayMiss
-from traceforge.wal import WalWriter, sha256_hex
+from agentcassette.replay import Replayer, ReplayMiss
+from agentcassette.wal import WalWriter, sha256_hex
 
 URL = "https://api.example.com/empty"
 EMPTY_SHA = sha256_hex(b"")

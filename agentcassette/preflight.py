@@ -1,4 +1,4 @@
-"""Cross-platform Python preflight checks (counterpart of ``traceforge/preflight.sh``).
+"""Cross-platform Python preflight checks (counterpart of ``agentcassette/preflight.sh``).
 
 Checks: non-root, Python >= 3.11, mitmdump on PATH, default ports free,
 NO_PROXY/no_proxy unset (empty is treated as unset, matching the shell script).

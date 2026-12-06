@@ -6,8 +6,8 @@ import os
 import tempfile
 import unittest
 
-from traceforge.fork import ForkedReplayer, ForkedFrom
-from traceforge.forked_from import (
+from agentcassette.fork import ForkedReplayer, ForkedFrom
+from agentcassette.forked_from import (
     read_sidecar,
     SIDECAR_NAME,
     add_forked_from_in_band,
@@ -15,7 +15,7 @@ from traceforge.forked_from import (
     verify_forked_from,
     write_forked_from,
 )
-from traceforge.proxy import _EventWalWriter
+from agentcassette.proxy import _EventWalWriter
 
 
 def build_wal(path: str) -> None:

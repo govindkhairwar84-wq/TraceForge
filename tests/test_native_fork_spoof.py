@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import unittest
 
-from traceforge.native_live_fork_mitm import SYNTHETIC_MARK, _is_synthetic, _strip_spoofed_circuit_header
+from agentcassette.native_live_fork_mitm import SYNTHETIC_MARK, _is_synthetic, _strip_spoofed_circuit_header
 
 
 class FakeResp:
     def __init__(self, status, headers=None, synthetic=False):
         self.status_code = status; self.headers = dict(headers or {}); self.content = b""; self.raw_content = b""
-        self._traceforge_synthetic_circuit = synthetic
+        self._agentcassette_synthetic_circuit = synthetic
 
 
 class NativeSpoofTests(unittest.TestCase):

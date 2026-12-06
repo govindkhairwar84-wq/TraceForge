@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from traceforge.loop_detect import detect_loop
-from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord, sha256_hex
+from agentcassette.loop_detect import detect_loop
+from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord, sha256_hex
 
 URL = "https://x"
 

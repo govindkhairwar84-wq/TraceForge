@@ -8,9 +8,9 @@ two live-fork integrations have separate scopes.
 
 | Component | Current scope |
 |---|---|
-| C2.2 — `traceforge/fork.py` | Offline recorded-prefix replay, explicit divergence handling, fork provenance and recorded-error handling |
-| C2.5 — `traceforge/live_fork.py` | Live-fork integration using an injected upstream callable and workspace snapshot restoration |
-| C2.6 — `traceforge/native_live_fork_mitm.py` | Separate native mitmproxy forwarding integration; no injected upstream callable |
+| C2.2 — `agentcassette/fork.py` | Offline recorded-prefix replay, explicit divergence handling, fork provenance and recorded-error handling |
+| C2.5 — `agentcassette/live_fork.py` | Live-fork integration using an injected upstream callable and workspace snapshot restoration |
+| C2.6 — `agentcassette/native_live_fork_mitm.py` | Separate native mitmproxy forwarding integration; no injected upstream callable |
 
 The module implementations and their tests are the source of truth for
 supported behavior. This document does not claim that every originally
@@ -80,7 +80,7 @@ correlates events. Do not treat `step` as a substitute for request matching.
 
 ## C2.5 — injected-upstream live fork
 
-`traceforge/live_fork.py` provides a live-fork integration with an injected
+`agentcassette/live_fork.py` provides a live-fork integration with an injected
 upstream callable. Its documented scope includes the explicit fork boundary,
 workspace snapshot restoration, child-WAL recording and preservation of the
 source WAL. Boundary replay is validated before the workspace is restored, and
@@ -93,7 +93,7 @@ of successful traffic to a real external AI provider.
 
 ## C2.6 — native mitmproxy live fork
 
-`traceforge/native_live_fork_mitm.py` is a separate integration that lets
+`agentcassette/native_live_fork_mitm.py` is a separate integration that lets
 mitmproxy perform native forwarding rather than receiving an injected
 upstream callable.
 
@@ -129,7 +129,7 @@ the corresponding real-traffic test has actually been performed.
 
 ## Side effects and supported boundaries
 
-TraceForge observes HTTP traffic. Local shell commands, file operations and
+AgentCassette observes HTTP traffic. Local shell commands, file operations and
 other tools outside the HTTP proxy are not automatically captured.
 
 Consequently:
@@ -192,7 +192,7 @@ Snapshot/restore never writes through a source inode, and backup deletion only
 unlinks names, so other links to an outside inode keep its content.
 
 **Mount-point policy.** Mount points are traversed as ordinary directories.
-TraceForge does not claim mount containment: a same-device bind mount is
+AgentCassette does not claim mount containment: a same-device bind mount is
 indistinguishable from a normal directory, and mount privileges imply a
 privileged attacker outside the threat model. A real bind-mount regression test
 runs where the platform permits it and is skipped otherwise.
@@ -221,7 +221,7 @@ every possible interleaving.
 - Mount points and bind mounts are traversed if the attacker has mount
   privileges.
 - Temporary and backup name cleanup is identity-verified but path-based. If a
-  parent is swapped, TraceForge deliberately leaves its own temporary/backup
+  parent is swapped, AgentCassette deliberately leaves its own temporary/backup
   tree behind rather than risk deleting unrelated data.
 - The initial tree scan is path-based; discovery races fail through hash
   mismatch rather than by proving a stable source tree.
@@ -233,5 +233,5 @@ every possible interleaving.
 
 - [`../README.md`](../README.md) — installation, verified scope and safety.
 - [`WAL.md`](WAL.md) — WAL schema and event format.
-- `traceforge/fork.py`, `traceforge/live_fork.py` and
-  `traceforge/native_live_fork_mitm.py` — implementation entry points.
+- `agentcassette/fork.py`, `agentcassette/live_fork.py` and
+  `agentcassette/native_live_fork_mitm.py` — implementation entry points.

@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import unittest
 
-from traceforge.replay import match_key_normalized, normalize_for_match
-from traceforge.wal import match_key, sha256_hex
+from agentcassette.replay import match_key_normalized, normalize_for_match
+from agentcassette.wal import match_key, sha256_hex
 
 URL = "https://api.anthropic.com/v1/messages"
 METHOD = "POST"

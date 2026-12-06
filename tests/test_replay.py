@@ -1,11 +1,11 @@
-"""Tests for traceforge.replay — deterministic offline replay over a recorded WAL."""
+"""Tests for agentcassette.replay — deterministic offline replay over a recorded WAL."""
 from __future__ import annotations
 
 import os
 import tempfile
 import unittest
 
-from traceforge.replay import (
+from agentcassette.replay import (
     REASON_EXHAUSTED,
     REASON_NO_RECORDED_MATCH,
     RecordedError,
@@ -13,7 +13,7 @@ from traceforge.replay import (
     Replayer,
     replay,
 )
-from traceforge.wal import (
+from agentcassette.wal import (
     WalWriter,
     match_key,
     pair_calls,

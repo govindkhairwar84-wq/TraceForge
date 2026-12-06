@@ -9,7 +9,7 @@ import os
 import tempfile
 import unittest
 
-from traceforge.wal import WalWriter
+from agentcassette.wal import WalWriter
 
 
 def _read_req(p: str) -> dict:

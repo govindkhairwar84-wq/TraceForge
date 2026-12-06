@@ -1,6 +1,6 @@
 # Provider setup
 
-TraceForge is provider-agnostic HTTP recording: it does not ship provider SDKs
+AgentCassette is provider-agnostic HTTP recording: it does not ship provider SDKs
 and does not need an API key of its own. Keep your provider key in the client's
 normal request header; the recorder redacts sensitive headers. Keys inside
 request bodies are **not** redacted.
@@ -8,7 +8,7 @@ request bodies are **not** redacted.
 Common setup:
 
 1. Start the proxy (see the README) with the provider host allowlisted:
-   `TRACEFORGE_ALLOWED_HOSTS=<provider-host>`.
+   `AGENTCASSETTE_ALLOWED_HOSTS=<provider-host>`.
 2. Point your client's base URL at `http://127.0.0.1:8080`.
 3. Trust the mitmproxy CA (`~/.mitmproxy/mitmproxy-ca-cert.pem`).
 4. `unset NO_PROXY no_proxy` so local/provider traffic is not bypassed.
@@ -22,7 +22,7 @@ No provider below is claimed supported beyond what was actually tested.
   normal header.
 - Verification: **OpenAI-style streaming was verified on NVIDIA** real traffic.
   Other OpenAI-style providers (including OpenAI itself) are **unverified** by
-  TraceForge's real-traffic tests.
+  AgentCassette's real-traffic tests.
 
 ## Anthropic
 

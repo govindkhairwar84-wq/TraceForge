@@ -34,19 +34,19 @@ jobs:
       - name: Verify mitmdump availability
         run: command -v mitmdump && mitmdump --version
       - name: Verify actual mitm_entry.py integration
-        run: python3 -c "import traceforge.mitm_entry as m; assert hasattr(m,'addons'); assert hasattr(m,'load')"
+        run: python3 -c "import agentcassette.mitm_entry as m; assert hasattr(m,'addons'); assert hasattr(m,'load')"
       - name: Preflight (no secrets; temp reports; explicit checks)
         env:
           REPORT: ${{ runner.temp }}/preflight_report.txt
         run: |
           unset NO_PROXY no_proxy NVIDIA_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY || true
-          bash traceforge/preflight.sh
+          bash agentcassette/preflight.sh
       - name: Smoke (local dummy only; no external API; temp reports/WAL)
         env:
           REPORT: ${{ runner.temp }}/smoke_report.txt
-          WAL: ${{ runner.temp }}/traceforge-smoke.wal
-          MITM_LOG: ${{ runner.temp }}/traceforge-mitmdump.log
-          TRACEFORGE_WAL: ${{ runner.temp }}/traceforge-smoke.wal
+          WAL: ${{ runner.temp }}/agentcassette-smoke.wal
+          MITM_LOG: ${{ runner.temp }}/agentcassette-mitmdump.log
+          AGENTCASSETTE_WAL: ${{ runner.temp }}/agentcassette-smoke.wal
           HOME: ${{ runner.temp }}
         run: |
           unset NO_PROXY no_proxy NVIDIA_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY || true

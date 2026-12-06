@@ -7,10 +7,10 @@ import os
 import tempfile
 import unittest
 
-from traceforge.fork import ConnectionReset
-from traceforge.live_fork import LiveResponse, live_fork
-from traceforge.wal import WalWriter
-from traceforge.workspace import snapshot_workspace
+from agentcassette.fork import ConnectionReset
+from agentcassette.live_fork import LiveResponse, live_fork
+from agentcassette.wal import WalWriter
+from agentcassette.workspace import snapshot_workspace
 
 URL1 = "https://api.example.com/1"
 URL2 = "https://api.example.com/2"
@@ -90,7 +90,7 @@ class LiveForkTests(unittest.TestCase):
 
     def test_binary_step_n_body_preserved_in_child_wal(self) -> None:
         import base64
-        from traceforge.wal import read_records
+        from agentcassette.wal import read_records
         p = os.path.join(self.tmp, "bin.wal"); raw = b"\xff\x00\xfeBINARY"
         with WalWriter(p, run_id="r") as w:
             s = w.write_request(kind="http", method="POST", url=URL1, body=raw, step=1)
@@ -128,7 +128,7 @@ class LiveForkTests(unittest.TestCase):
 
     def test_sidecar_failure_removes_child_created_by_this_call(self) -> None:
         from unittest import mock
-        import traceforge.live_fork as lf
+        import agentcassette.live_fork as lf
         child = os.path.join(self.tmp, "sidecar-fail.wal")
         with mock.patch.object(lf, "write_forked_from", side_effect=RuntimeError("sidecar boom")):
             with self.assertRaises(RuntimeError):
@@ -162,7 +162,7 @@ class OExclHardeningTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(os.path.join(tmp, "fork.wal.forked_from.json")))  # no orphan sidecar
 
     def test_concurrent_creation_does_not_clobber_and_cleans_own_tmp(self) -> None:
-        from traceforge.live_fork import _atomic_create_no_overwrite
+        from agentcassette.live_fork import _atomic_create_no_overwrite
         tmp = tempfile.mkdtemp()
         t = os.path.join(tmp, "tmp.wal"); dst = os.path.join(tmp, "dst.wal")
         with open(t, "wb") as fh: fh.write(b"NEW")
@@ -174,7 +174,7 @@ class OExclHardeningTests(unittest.TestCase):
 
     def test_real_concurrent_creation_one_winner_no_clobber(self) -> None:
         import threading
-        from traceforge.live_fork import _atomic_create_no_overwrite
+        from agentcassette.live_fork import _atomic_create_no_overwrite
         tmp = tempfile.mkdtemp(); dst = os.path.join(tmp, "dst.wal")
         t1 = os.path.join(tmp, "t1"); t2 = os.path.join(tmp, "t2")
         open(t1, "wb").write(b"A"); open(t2, "wb").write(b"B")
@@ -194,7 +194,7 @@ class OExclHardeningTests(unittest.TestCase):
 
     def test_failed_fallback_cannot_delete_another_writer(self) -> None:
         from unittest import mock
-        from traceforge.live_fork import _atomic_create_no_overwrite
+        from agentcassette.live_fork import _atomic_create_no_overwrite
         tmp = tempfile.mkdtemp(); t = os.path.join(tmp, "t"); dst = os.path.join(tmp, "dst")
         open(t, "wb").write(b"NEW"); open(dst, "wb").write(b"OTHER-WINNER")   # another writer owns dst
         with mock.patch.object(os, "link", side_effect=NotImplementedError("unsupported")):
@@ -205,12 +205,12 @@ class OExclHardeningTests(unittest.TestCase):
 
     def test_fallback_fdopen_failure_cleans_only_own_destination(self) -> None:
         from unittest import mock
-        from traceforge.live_fork import _atomic_create_no_overwrite
+        from agentcassette.live_fork import _atomic_create_no_overwrite
         tmp = tempfile.mkdtemp(); t = os.path.join(tmp, "t"); dst = os.path.join(tmp, "dst")
         with open(t, "wb") as fh:
             fh.write(b"NEW")
         with mock.patch.object(os, "link", side_effect=NotImplementedError("unsupported")), \
-             mock.patch("traceforge.live_fork.os.fdopen", side_effect=OSError("fdopen boom")):
+             mock.patch("agentcassette.live_fork.os.fdopen", side_effect=OSError("fdopen boom")):
             with self.assertRaises(OSError):
                 _atomic_create_no_overwrite(t, dst)
         self.assertFalse(os.path.lexists(dst))              # own O_EXCL destination removed

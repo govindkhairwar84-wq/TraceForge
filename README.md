@@ -1,7 +1,7 @@
-# TraceForge
+# AgentCassette
 
 Record, replay, fork and shrink the HTTP traffic of AI agents.
-TraceForge sits between your agent and an LLM/API as a mitmproxy addon,
+AgentCassette sits between your agent and an LLM/API as a mitmproxy addon,
 writes every call to an append-only `.wal` file, and can serve the exact
 recorded responses back offline.
 
@@ -66,9 +66,9 @@ Needs Python 3.11+ and `mitmproxy`.
 
 ```bash
 pip install mitmproxy
-export TRACEFORGE_WAL=run.wal
-export TRACEFORGE_ALLOWED_HOSTS=api.example.com   # only these hosts are recorded
-mitmdump -s traceforge/mitm_entry.py -p 8080 &
+export AGENTCASSETTE_WAL=run.wal
+export AGENTCASSETTE_ALLOWED_HOSTS=api.example.com   # only these hosts are recorded
+mitmdump -s agentcassette/mitm_entry.py -p 8080 &
 ```
 
 Point your client at the proxy and trust the mitmproxy CA:
@@ -79,32 +79,34 @@ curl --cacert ~/.mitmproxy/mitmproxy-ca-cert.pem \
 ```
 
 Run `unset NO_PROXY no_proxy` first, or local hosts bypass the proxy.
-Hosts outside `TRACEFORGE_ALLOWED_HOSTS` are not recorded.
+Hosts outside `AGENTCASSETTE_ALLOWED_HOSTS` are not recorded.
 
 ### Configuration (live recording)
 
-`traceforge/proxy.py` reads these environment variables:
+`agentcassette/proxy.py` reads these environment variables:
 
 | Variable | Meaning |
 |---|---|
-| `TRACEFORGE_WAL` | output WAL path (default `traceforge.wal`) |
-| `TRACEFORGE_RUN_ID` | run id (default: random) |
-| `TRACEFORGE_ALLOWED_HOSTS` | comma-separated hosts; nothing else is recorded |
-| `TRACEFORGE_ALLOW_ALL_HOSTS` | `1/true/yes/on` records every host |
-| `TRACEFORGE_KIND` | force `llm`, `tool` or `http` classification |
-| `TRACEFORGE_REDACTED_VALUE` | replacement text for sensitive headers |
+| `AGENTCASSETTE_WAL` | output WAL path (default `agentcassette.wal`) |
+| `AGENTCASSETTE_RUN_ID` | run id (default: random) |
+| `AGENTCASSETTE_ALLOWED_HOSTS` | comma-separated hosts; nothing else is recorded |
+| `AGENTCASSETTE_ALLOW_ALL_HOSTS` | `1/true/yes/on` records every host |
+| `AGENTCASSETTE_KIND` | force `llm`, `tool` or `http` classification |
+| `AGENTCASSETTE_REDACTED_VALUE` | replacement text for sensitive headers |
 
-TraceForge does not need or store provider API keys. Put your provider key in
+Legacy `TRACEFORGE_*` environment names are still read as deprecated fallbacks.
+
+AgentCassette does not need or store provider API keys. Put your provider key in
 the client's normal request header (for example `Authorization` or
 `x-api-key`); the recorder redacts sensitive headers. Keys embedded in request
 bodies are **not** redacted. Provider compatibility is claimed only where a
 real-traffic test exists (see above); adding a provider does not require a
-TraceForge code change if it speaks ordinary HTTP.
+AgentCassette code change if it speaks ordinary HTTP.
 
 ## Quickstart: replay
 
 ```python
-from traceforge.replay import Replayer
+from agentcassette.replay import Replayer
 
 rp = Replayer.from_wal("run.wal")
 out = rp.replay("POST", "https://api.example.com/v1/chat", body=b'{"messages":[]}')
@@ -115,16 +117,16 @@ print(out.status, out.body_bytes())
 - A request that was not recorded raises `ReplayMiss`.
 - `body=None` and `body=b""` are treated as the same empty body.
 
-## Command line (`tf`)
+## Command line (`agentcassette`)
 
 ```bash
-tf --version
-tf record --wal run.wal --hosts api.example.com --port 8080
-tf inspect run.wal
-tf report run.wal --out report.md          # .html/.htm -> HTML, otherwise Markdown
-tf replay-check run.wal --method POST --url https://api.example.com/v1/chat --body-file body.json
-tf shrink run.wal --out small.wal --cmd "pytest -q"   # temp WAL path is appended
-tf export run.wal --out regression.wal
+agentcassette --version
+agentcassette record --wal run.wal --hosts api.example.com --port 8080
+agentcassette inspect run.wal
+agentcassette report run.wal --out report.md          # .html/.htm -> HTML, otherwise Markdown
+agentcassette replay-check run.wal --method POST --url https://api.example.com/v1/chat --body-file body.json
+agentcassette shrink run.wal --out small.wal --cmd "pytest -q"   # temp WAL path is appended
+agentcassette export run.wal --out regression.wal
 ```
 
 - `inspect` and `replay-check` never print request/response bodies or header values.
@@ -133,7 +135,7 @@ tf export run.wal --out regression.wal
 
 ## Semantic error loop (opt-in)
 
-`traceforge.loop_semantic.detect_error_loop(calls, repeat=5, min_similarity=0.9)`
+`agentcassette.loop_semantic.detect_error_loop(calls, repeat=5, min_similarity=0.9)`
 compares only the **response error text** of failing calls (status >= 400 or a
 recorded error), after removing UUIDs, timestamps and digits. It uses token-set
 Jaccard similarity. It never reads request bodies.
@@ -153,18 +155,18 @@ python3 -m unittest discover -s tests -t .
 
 | Component | Responsibility |
 |---|---|
-| `traceforge/wal.py` | Versioned JSONL WAL schema, writer, reader and request/response pairing |
-| `traceforge/mitm_entry.py` | Runtime entry point for loading the mitmproxy addon |
-| `traceforge/proxy.py` | Proxy addon and WAL recording support |
-| `traceforge/replay.py` | Offline request matching and replay |
-| `traceforge/fork.py` | Offline prefix replay and fork boundary handling (C2.2) |
-| `traceforge/forked_from.py` | Parent-WAL provenance metadata |
-| `traceforge/live_fork.py` | Injected-upstream live fork integration (C2.5) |
-| `traceforge/native_live_fork_mitm.py` | Native mitmproxy live-fork forwarding (C2.6) |
-| `traceforge/workspace.py` | Workspace snapshot and restore support |
-| `traceforge/loop_detect.py`, `breaker.py` | Loop detection and circuit-breaker functionality |
-| `traceforge/ddmin.py`, `shrink.py` | Delta-debugging and trace shrinking |
-| `traceforge/dashboard.py` | Dashboard functionality |
+| `agentcassette/wal.py` | Versioned JSONL WAL schema, writer, reader and request/response pairing |
+| `agentcassette/mitm_entry.py` | Runtime entry point for loading the mitmproxy addon |
+| `agentcassette/proxy.py` | Proxy addon and WAL recording support |
+| `agentcassette/replay.py` | Offline request matching and replay |
+| `agentcassette/fork.py` | Offline prefix replay and fork boundary handling (C2.2) |
+| `agentcassette/forked_from.py` | Parent-WAL provenance metadata |
+| `agentcassette/live_fork.py` | Injected-upstream live fork integration (C2.5) |
+| `agentcassette/native_live_fork_mitm.py` | Native mitmproxy live-fork forwarding (C2.6) |
+| `agentcassette/workspace.py` | Workspace snapshot and restore support |
+| `agentcassette/loop_detect.py`, `breaker.py` | Loop detection and circuit-breaker functionality |
+| `agentcassette/ddmin.py`, `shrink.py` | Delta-debugging and trace shrinking |
+| `agentcassette/dashboard.py` | Dashboard functionality |
 
 See [`docs/C2-FORKING.md`](docs/C2-FORKING.md) for the scope and limitations of the fork components.
 See [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for provider proxy setup and which providers remain unverified.
@@ -202,12 +204,12 @@ pip install -e .
 pip install -e '.[proxy]'
 
 # Use mitm_entry.py as the mitmdump entry point
-TRACEFORGE_WAL=run.wal mitmdump -s traceforge/mitm_entry.py
+AGENTCASSETTE_WAL=run.wal mitmdump -s agentcassette/mitm_entry.py
 ```
 
 Point your agent at the proxy and trust the mitmproxy CA
 (`~/.mitmproxy/mitmproxy-ca-cert.pem`). `mitm_entry.py` is the runtime
-entry point; `traceforge/proxy.py` is an implementation module, not the
+entry point; `agentcassette/proxy.py` is an implementation module, not the
 script path to pass to `mitmdump`.
 
 Core WAL reads and offline replay do not need API keys. Sensitive request and
@@ -219,7 +221,7 @@ OpenSSL available; install the `openssl` system package (and `openssl` command i
 ## Use WAL programmatically
 
 ```python
-from traceforge import WalWriter, load_calls, Replayer
+from agentcassette import WalWriter, load_calls, Replayer
 
 with WalWriter("run.wal", run_id="demo") as wal:
     seq = wal.write_request(kind="llm", method="POST",

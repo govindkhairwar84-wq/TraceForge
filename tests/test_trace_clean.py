@@ -1,10 +1,10 @@
-"""Tests for traceforge.trace_clean. Synthetic WalCalls; no network; no mitmproxy."""
+"""Tests for agentcassette.trace_clean. Synthetic WalCalls; no network; no mitmproxy."""
 from __future__ import annotations
 
 import unittest
 
-from traceforge.trace_clean import split_incomplete
-from traceforge.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
+from agentcassette.trace_clean import split_incomplete
+from agentcassette.wal import WalCall, WalRequest, WalRequestRecord, WalResponse, WalResponseRecord
 
 
 def make_call(seq=0, *, url="https://x", response_line=True, inner_response=True,
@@ -67,7 +67,7 @@ class SplitIncompleteTests(unittest.TestCase):
 
     # 6. public is_incomplete_call == private _is_incomplete_call
     def test_public_alias_matches_private(self) -> None:
-        from traceforge import shrink
+        from agentcassette import shrink
         calls = [
             make_call(0),                                                   # complete
             make_call(1, response_line=False),                              # no_response

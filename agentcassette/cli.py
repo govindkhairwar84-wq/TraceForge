@@ -1,4 +1,4 @@
-"""Minimal TraceForge command line: ``tf``.
+"""Minimal AgentCassette command line: ``agentcassette``.
 
 Subcommands are intentionally limited to version, record, inspect, report,
 replay-check, shrink and export. No WAL/proxy/replay behavior is changed here;
@@ -26,15 +26,15 @@ from .wal import WalSchemaError, load_calls
 
 
 def _add_version(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--version", action="version", version=f"tf {__version__}")
+    p.add_argument("--version", action="version", version=f"agentcassette {__version__}")
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="tf", description="TraceForge command line")
+    p = argparse.ArgumentParser(prog="agentcassette", description="AgentCassette command line")
     _add_version(p)
     sub = p.add_subparsers(dest="command", required=True)
 
-    rec = sub.add_parser("record", help="run mitmdump with the TraceForge recorder")
+    rec = sub.add_parser("record", help="run mitmdump with the AgentCassette recorder")
     _add_version(rec)
     rec.add_argument("--wal", required=True, help="output WAL path")
     rec.add_argument("--hosts", required=True, help="comma-separated allowed hosts")
@@ -73,16 +73,16 @@ def _parser() -> argparse.ArgumentParser:
 def _record(args: argparse.Namespace) -> int:
     mitmdump = shutil.which("mitmdump")
     if not mitmdump:
-        print("tf record: mitmdump not found in PATH", file=sys.stderr)
+        print("agentcassette record: mitmdump not found in PATH", file=sys.stderr)
         return 2
     hosts = ",".join(h.strip() for h in args.hosts.split(",") if h.strip())
     if not hosts:
-        print("tf record: --hosts must contain at least one host", file=sys.stderr)
+        print("agentcassette record: --hosts must contain at least one host", file=sys.stderr)
         return 2
     entry = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mitm_entry.py")
     env = dict(os.environ)
-    env["TRACEFORGE_WAL"] = args.wal
-    env["TRACEFORGE_ALLOWED_HOSTS"] = hosts
+    env["AGENTCASSETTE_WAL"] = args.wal
+    env["AGENTCASSETTE_ALLOWED_HOSTS"] = hosts
     proc = subprocess.run([mitmdump, "-s", entry, "-p", str(args.port)], env=env, check=False)
     return int(proc.returncode)
 
@@ -130,7 +130,7 @@ def _replay_check(args: argparse.Namespace) -> int:
     try:
         out = rp.replay(args.method, args.url, body)
     except ReplayMiss as exc:
-        print(f"tf replay-check: {exc}", file=sys.stderr)
+        print(f"agentcassette replay-check: {exc}", file=sys.stderr)
         return 2
     raw = out.body_bytes()
     print(f"status: {out.status}")
@@ -142,13 +142,13 @@ def _replay_check(args: argparse.Namespace) -> int:
 def _shrink(args: argparse.Namespace) -> int:
     calls = load_calls(args.path)
     if not calls:
-        print("tf shrink: no calls to shrink", file=sys.stderr)
+        print("agentcassette shrink: no calls to shrink", file=sys.stderr)
         return 2
     cmd = shlex.split(args.cmd)
     if not cmd:
-        print("tf shrink: --cmd is empty", file=sys.stderr)
+        print("agentcassette shrink: --cmd is empty", file=sys.stderr)
         return 2
-    tmpdir = tempfile.mkdtemp(prefix="tf-shrink-")
+    tmpdir = tempfile.mkdtemp(prefix="agentcassette-shrink-")
     try:
         def still_failing(subset: list) -> bool:
             fd, tmp = tempfile.mkstemp(suffix=".wal", dir=tmpdir)
@@ -165,7 +165,7 @@ def _shrink(args: argparse.Namespace) -> int:
         try:
             shrunk, ddmin_calls = shrink_calls(calls, still_failing)
         except ValueError as exc:
-            print(f"tf shrink: {exc}", file=sys.stderr)
+            print(f"agentcassette shrink: {exc}", file=sys.stderr)
             return 2
         write_calls(shrunk, args.out)
         print(f"shrunk: {len(calls)} -> {len(shrunk)} (ddmin calls: {ddmin_calls})")
@@ -178,7 +178,7 @@ def _export(args: argparse.Namespace) -> int:
     calls = load_calls(args.path)
     complete, _dropped = split_incomplete(calls)
     if not complete:
-        print("tf export: no complete calls to export", file=sys.stderr)
+        print("agentcassette export: no complete calls to export", file=sys.stderr)
         return 2
     # No failure oracle is supplied on the CLI, so keep every complete call; export_regression
     # still applies its incomplete-call policy, schema-v1 writer, redaction and body stripping.
@@ -205,7 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "export":
             return _export(args)
     except (OSError, WalSchemaError, ValueError) as exc:
-        print(f"tf {args.command}: {exc}", file=sys.stderr)
+        print(f"agentcassette {args.command}: {exc}", file=sys.stderr)
         return 2
     return 2
 

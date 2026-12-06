@@ -6,9 +6,9 @@ import os
 import tempfile
 import unittest
 
-from traceforge.fork import ConnectionReset
-from traceforge.native_live_fork_mitm import NativeLiveForkAddon
-from traceforge.wal import WalWriter
+from agentcassette.fork import ConnectionReset
+from agentcassette.native_live_fork_mitm import NativeLiveForkAddon
+from agentcassette.wal import WalWriter
 
 TRIG = "http://127.0.0.1:18080/trigger"
 L1 = "http://127.0.0.1:18080/live1"
@@ -120,7 +120,7 @@ class NativeLiveForkTests(unittest.TestCase):
 
     def test_begin_failure_kills_flow_and_cleans_child(self) -> None:
         from unittest import mock
-        import traceforge.native_live_fork_mitm as n
+        import agentcassette.native_live_fork_mitm as n
         a = self._addon()
         flow = FakeFlow(TRIG)
         with mock.patch.object(n, "_calls_after_boundary", side_effect=RuntimeError("boom")):
@@ -170,14 +170,14 @@ class NativeLiveForkTests(unittest.TestCase):
         # original unchanged
         self.assertEqual(open(p, "rb").read(), before)
         # child replays in expected order
-        from traceforge.wal import read_records, pair_calls
+        from agentcassette.wal import read_records, pair_calls
         calls = pair_calls(list(read_records(src_child)))
         self.assertEqual([c.request.step for c in calls], sorted(c.request.step for c in calls))
         self.assertEqual([c.request.seq for c in calls], sorted(c.request.seq for c in calls))
 
     def test_binary_step_n_body_preserved_in_child_wal(self) -> None:
         import base64
-        from traceforge.wal import read_records
+        from agentcassette.wal import read_records
         p = os.path.join(self.tmp, "bin.wal"); raw = b"\xff\x00\xfeBINARY"
         with WalWriter(p, run_id="r") as w:
             s = w.write_request(kind="http", method="POST", url=TRIG, body=raw, step=1)
@@ -190,7 +190,7 @@ class NativeLiveForkTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(req.request.body), raw)
 
     def test_native_and_injected_upstream_forwarding_consistent(self) -> None:
-        from traceforge.live_fork import LiveResponse, live_fork
+        from agentcassette.live_fork import LiveResponse, live_fork
         src = os.path.join(self.tmp, "cons.wal")
         with WalWriter(src, run_id="r") as w:
             s1 = w.write_request(kind="http", method="POST", url=TRIG, body=b"b1", step=1)
@@ -271,7 +271,7 @@ class RealMitmdumpRuntimeTests(unittest.TestCase):
         entry = os.path.join(tmp, "entry.py")
         with open(entry, "w") as fh:
             fh.write(
-                "from traceforge.native_live_fork_mitm import NativeLiveForkAddon\n"
+                "from agentcassette.native_live_fork_mitm import NativeLiveForkAddon\n"
                 f"addons = [NativeLiveForkAddon({src!r}, at=1, child_wal={child!r}, trigger_url_substring='/trigger')]\n"
             )
         env = dict(os.environ, PYTHONPATH=repo + os.pathsep + os.environ.get("PYTHONPATH", ""))

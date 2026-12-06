@@ -1,14 +1,14 @@
-"""Synthetic circuit 503 (X-TraceForge-Circuit) not recorded in WAL; normal 503 recorded. No header values in reports."""
+"""Synthetic circuit 503 (X-AgentCassette-Circuit) not recorded in WAL; normal 503 recorded. No header values in reports."""
 from __future__ import annotations
 
 import os
 import tempfile
 import unittest
 
-from traceforge.proxy import TraceForgeRecorder
-from traceforge.wal import read_records
+from agentcassette.proxy import AgentCassetteRecorder
+from agentcassette.wal import read_records
 
-CIRCUIT = "X-TraceForge-Circuit"
+CIRCUIT = "X-AgentCassette-Circuit"
 
 
 class FakeRequest:
@@ -27,14 +27,14 @@ class FakeFlow:
 
 
 def _rec(tmp):
-    p = os.path.join(tmp, "x.wal"); r = TraceForgeRecorder(p, allow_all_hosts=True); return r, p
+    p = os.path.join(tmp, "x.wal"); r = AgentCassetteRecorder(p, allow_all_hosts=True); return r, p
 
 
 class SkipSyntheticTests(unittest.TestCase):
     def test_synthetic_circuit_503_not_in_wal(self) -> None:
         tmp = tempfile.mkdtemp(); rec, p = _rec(tmp)
         resp = FakeResponse(503, {CIRCUIT: "open"}, b"circuit open")
-        resp._traceforge_synthetic_circuit = True
+        resp._agentcassette_synthetic_circuit = True
         flow = FakeFlow(resp)
         rec.request(flow)            # synthetic set before recorder in real addon order
         rec.response(flow)
