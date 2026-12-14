@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Trace reports (`cassetteagent report`, Markdown and HTML) now start
+  with a summary header: entry count, per-status counts, error and
+  incomplete counts, and total duration. The per-row `err` column now
+  shows only yes/empty — error type/message text is no longer rendered
+  into reports (it can carry upstream text); counts only.
+- Repository cleanup: removed merged and superseded local branches and
+  stale worktrees; the three unmerged historical branches were archived
+  as tags (`archive/packaging-check-2026`, `archive/final-work-2026`,
+  `archive/quickstart-2026`) before removal. GitHub repository topics and
+  homepage (PyPI project page) were already set.
+
 ## v0.1.2
 
 - API-key safety for developers using their own provider keys: header
