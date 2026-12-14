@@ -121,7 +121,7 @@ Needs Python 3.11+ and the proxy extra (`mitmproxy`).
 ```bash
 pip install "cassetteagent[proxy]"
 # from a locally built wheel:
-# pip install "cassetteagent-0.1.2-py3-none-any.whl[proxy]"
+# pip install "cassetteagent-0.1.3-py3-none-any.whl[proxy]"
 cassetteagent record --wal run.wal --hosts api.example.com
 ```
 

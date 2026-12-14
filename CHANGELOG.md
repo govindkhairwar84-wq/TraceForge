@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.3
 
 - Trace reports (`cassetteagent report`, Markdown and HTML) now start
   with a summary header: entry count, per-status counts, error and
