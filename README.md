@@ -5,6 +5,45 @@ CassetteAgent sits between your agent and an LLM/API as a mitmproxy addon,
 writes every call to an append-only `.wal` file, and can serve the exact
 recorded responses back offline.
 
+## See it in action (30-second demo)
+
+Record a call, inspect it safely, then replay it offline — the server
+does not even need to exist for the replay:
+
+```bash
+pip install cassetteagent
+
+# 1) Record a tiny WAL (no network needed for this demo)
+python3 - <<'PY'
+from cassetteagent import WalWriter
+with WalWriter("demo.wal", run_id="demo") as wal:
+    s = wal.write_request(kind="llm", method="POST", url="https://api.example.com/v1/chat",
+                          body=b'{"messages":[{"role":"user","content":"hi"}]}',
+                          headers={"Authorization": "Bearer YOUR-KEY"})
+    wal.write_response(parent_seq=s, kind="llm", status=200,
+                       body=b'{"answer":"hello"}', duration_ms=42.0)
+PY
+
+# 2) Inspect it — never prints bodies or header values
+cassetteagent inspect demo.wal
+# entries: 1
+# status 200: 1
+# incomplete: 0
+# streaming: 0
+
+# 3) Human-readable report
+cassetteagent report demo.wal --out report.md
+
+# 4) Replay the exact recorded response, offline
+cassetteagent replay-check demo.wal --method POST \
+  --url https://api.example.com/v1/chat \
+  --body-file body.json
+# status: 200
+```
+
+For live traffic, `cassetteagent record` starts the mitmproxy recorder
+(see [Quickstart: record](#quickstart-record) below).
+
 ## Bring your own API key, use any platform
 
 CassetteAgent does not need or store a provider API key, and it is not tied
