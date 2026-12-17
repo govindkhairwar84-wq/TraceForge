@@ -15,7 +15,9 @@ def inspect_demo():
         calls = load_calls(path)
         lines = ["TraceForge on Android OK", f"entries: {len(calls)}"]
         for c in calls:
-            lines.append(f"- {c.request.method} {c.request.url} -> {c.response.status if c.response else 'pending'}")
+            req = c.request.request
+            status = c.response.response.status if c.response else "pending"
+            lines.append(f"- {req.method} {req.url} -> {status}")
         with open(path, "rb") as fh:
             raw = fh.read().decode("utf-8", "ignore")
         lines.append("secret leaked?" + (" YES" if "SECRET-DEMO-KEY" in raw else " NO (redacted)"))
