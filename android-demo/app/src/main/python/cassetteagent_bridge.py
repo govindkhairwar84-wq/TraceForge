@@ -1,0 +1,25 @@
+import tempfile, os
+from cassetteagent import WalWriter, load_calls
+
+def inspect_demo():
+    fd, path = tempfile.mkstemp(suffix=".wal")
+    os.close(fd)
+    try:
+        with WalWriter(path, run_id="android-demo") as wal:
+            s = wal.write_request(kind="llm", method="POST",
+                url="https://api.example.com/v1/chat",
+                body=b'{"messages":[{"role":"user","content":"hi from Android"}]}',
+                headers={"Authorization": "Bearer SECRET-DEMO-KEY"})
+            wal.write_response(parent_seq=s, kind="llm", status=200,
+                body=b'{"answer":"hello from TraceForge on Android"}', duration_ms=42.0)
+        calls = load_calls(path)
+        lines = ["TraceForge on Android OK", f"entries: {len(calls)}"]
+        for c in calls:
+            lines.append(f"- {c.request.method} {c.request.url} -> {c.response.status if c.response else 'pending'}")
+        with open(path, "rb") as fh:
+            raw = fh.read().decode("utf-8", "ignore")
+        lines.append("secret leaked?" + (" YES" if "SECRET-DEMO-KEY" in raw else " NO (redacted)"))
+        return "\n".join(lines)
+    finally:
+        try: os.unlink(path)
+        except OSError: pass

@@ -29,3 +29,10 @@ credentials.
 secrets.*
 credentials.*
 reports/
+
+# Android demo (Chaquopy) build artifacts
+android-demo/app/build/
+android-demo/app/src/main/python/cassetteagent/
+android-demo/.gradle/
+*.apk
+local.properties
