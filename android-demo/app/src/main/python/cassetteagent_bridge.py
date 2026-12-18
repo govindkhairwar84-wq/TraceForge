@@ -26,7 +26,20 @@ def inspect_demo():
         try: os.unlink(path)
         except OSError: pass
 
-def inspect_wal(path):
+def _body_info(body, encoding):
+    if body is None:
+        return "-"
+    raw = body.encode("utf-8", "ignore") if isinstance(body, str) else bytes(body)
+    text = ""
+    if encoding in ("utf-8", "utf8", "text", ""):
+        try:
+            text = body.decode("utf-8", "ignore") if isinstance(body, (bytes, bytearray)) else str(body)
+        except Exception:
+            text = ""
+    preview = text.replace("\n", " ")[:120]
+    return f"{len(raw)}B text={preview!r}" if preview else f"{len(raw)}B"
+
+def inspect_wal(path, selected=-1):
     calls = load_calls(path)
     lines = [f"File: {os.path.basename(path)}", f"entries: {len(calls)}"]
     ok = sum(1 for c in calls if c.response is not None)
@@ -34,7 +47,33 @@ def inspect_wal(path):
     lines.append(f"incomplete: {len(calls) - ok}")
     lines.append("")
     for i, c in enumerate(calls, 1):
-        req = c.request.request
-        status = c.response.response.status if c.response else "pending"
-        lines.append(f"#{i} {req.method} {req.url} -> {status}")
+        req_rec = c.request
+        req = req_rec.request
+        status = c.response.response.status if c.response and c.response.response else "pending"
+        marker = ">>" if (selected >= 1 and i == selected) else "  "
+        lines.append(f"{marker}#{i} {req.method} {req.url} -> {status}")
+        if selected >= 1 and i == selected:
+            lines.append(f"    seq: {req_rec.seq}  run: {req_rec.run_id}  kind: {req_rec.kind}")
+            lines.append(f"    ts: {req_rec.ts}" + (f"  step: {req_rec.step}" if req_rec.step is not None else ""))
+            hdrs = req.headers or {}
+            lines.append(f"    req headers: {len(hdrs)}")
+            for k in list(hdrs.keys())[:8]:
+                lines.append(f"      {k}: {hdrs[k]}")
+            lines.append(f"    req body: {_body_info(req.body, req.body_encoding)}")
+            if req.body_sha256:
+                lines.append(f"    req sha256: {req.body_sha256[:16]}...")
+            if c.response is not None:
+                resp_rec = c.response
+                resp = resp_rec.response
+                lines.append(f"    duration_ms: {resp_rec.duration_ms}")
+                if resp is not None:
+                    lines.append(f"    resp status: {resp.status}")
+                    lines.append(f"    resp body: {_body_info(resp.body, resp.body_encoding)}")
+                if resp_rec.error is not None:
+                    lines.append(f"    error: {resp_rec.error.type}: {resp_rec.error.message}")
+            else:
+                lines.append("    response: pending (incomplete)")
+    if selected < 1:
+        lines.append("")
+        lines.append("Tap an entry number to see details.")
     return "\n".join(lines)
