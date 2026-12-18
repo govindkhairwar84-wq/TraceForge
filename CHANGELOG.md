@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Android demo (`android-demo/`): Chaquopy prototype that embeds the
+  `cassetteagent` library on-device — inspect demo WAL, pick a real
+  `.wal` via the system picker, tap an entry for redacted details,
+  export a Markdown report to Download, share it, reopen the recent
+  WAL, list WALs in Download, and search by URL substring.
+  GitHub Actions (`android.yml`) auto-builds the APK on push/PR and
+  attaches it to a GitHub Release on `v*` tags. Bridge covered by
+  `tests/test_android_bridge.py` (393 tests total, all passing).
+
 ## v0.1.3
 
 - Trace reports (`cassetteagent report`, Markdown and HTML) now start

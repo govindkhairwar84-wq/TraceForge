@@ -3,6 +3,7 @@ name: Android APK (Chaquopy demo)
 on:
   push:
     branches: [main]
+    tags: ["v*"]
     paths:
       - "android-demo/**"
       - "cassetteagent/**"
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -71,3 +72,17 @@ jobs:
           name: traceforge-demo-debug
           path: android-demo/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Create GitHub Release with APK (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android-demo/app/build/outputs/apk/debug/app-debug.apk
+          name: TraceForge Android ${{ github.ref_name }}
+          body: |
+            TraceForge Android demo APK (Chaquopy prototype, arm64-v8a).
+
+            - Inspect `.wal` files on-device (entries, tap for redacted details)
+            - Search by URL substring, list WALs in Download
+            - Export Markdown report to Download and share it
+            - No live mitmproxy recording in this prototype (see android-demo/README.md)
