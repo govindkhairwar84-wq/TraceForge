@@ -8,7 +8,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="TraceForge Android Demo · v0.4"
+        android:text="TraceForge Android Demo · v0.5"
         android:textSize="20sp"
         android:textStyle="bold" />
 
