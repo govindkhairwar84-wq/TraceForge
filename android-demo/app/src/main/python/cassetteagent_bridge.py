@@ -25,3 +25,16 @@ def inspect_demo():
     finally:
         try: os.unlink(path)
         except OSError: pass
+
+def inspect_wal(path):
+    calls = load_calls(path)
+    lines = [f"File: {os.path.basename(path)}", f"entries: {len(calls)}"]
+    ok = sum(1 for c in calls if c.response is not None)
+    lines.append(f"complete: {ok}")
+    lines.append(f"incomplete: {len(calls) - ok}")
+    lines.append("")
+    for i, c in enumerate(calls, 1):
+        req = c.request.request
+        status = c.response.response.status if c.response else "pending"
+        lines.append(f"#{i} {req.method} {req.url} -> {status}")
+    return "\n".join(lines)
