@@ -72,7 +72,11 @@ secrets/bodies, URL search, and Download-folder listing.
 
 ## Notes / limits
 
-- Python 3.11 via Chaquopy 16.1.0; appcompat 1.7.0; AGP 8.5.2; compileSdk 34.
+- Python 3.13 via Chaquopy 17.2.0; appcompat 1.8.0; AGP 8.5.2; compileSdk 34.
+  Chaquopy needs a matching 3.13 build interpreter on the build machine:
+  CI passes the `setup-python` 3.13 path via
+  `-PchaquopyPythonBuildPython`; locally use e.g.
+  `-PchaquopyPythonBuildPython=/usr/local/python/3.13.8/bin/python3.13`.
 - The Gradle Kotlin DSL `chaquo` block does not work in this setup — the
   build files are Groovy DSL on purpose.
 - `android.useAndroidX=true` is required in `gradle.properties`.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Android demo upgraded to Chaquopy 17.2.0 + Python 3.13 (app v0.5):
+  Chaquopy 17 dropped 3.11 targets; CI passes the setup-python 3.13
+  interpreter to Gradle. Dependabot enabled (Actions/Gradle/pip) with
+  all pending bumps merged; `v*` tags now also build a release APK
+  and attach both APKs to the GitHub Release.
 - Android demo (`android-demo/`): Chaquopy prototype that embeds the
   `cassetteagent` library on-device — inspect demo WAL, pick a real
   `.wal` via the system picker, tap an entry for redacted details,
