@@ -126,11 +126,11 @@ public class MainActivity extends AppCompatActivity {
             try {
                 File dir = Environment.getExternalStoragePublicDirectory(
                     Environment.DIRECTORY_DOWNLOADS);
-                Object names = Python.getInstance().getModule("cassetteagent")
+                com.chaquo.python.PyObject names = Python.getInstance().getModule("cassetteagent")
                     .callAttr("list_download_wals", dir.getAbsolutePath());
                 StringBuilder sb = new StringBuilder("WAL files in Download:\n");
                 if (names != null) {
-                    for (Object n : (Iterable<?>) names.asList()) {
+                    for (Object n : names.asList()) {
                         sb.append("- ").append(String.valueOf(n)).append("\n");
                     }
                 }
