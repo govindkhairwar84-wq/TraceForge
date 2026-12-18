@@ -24,6 +24,10 @@ recording on the phone (that needs a VPN service + native extensions).
   (SharedPreferences) and reopened without the picker.
 - **List WALs in Download** — lists `.wal` files, newest first.
 - **Search this WAL** — filter entries by a URL substring.
+- **WAL stats** — status/host counts and total duration (no bodies,
+  no header values).
+- **Replay-check (offline)** — match a method+URL against recorded
+  responses on-device; prints status/size/sha only, like the CLI.
 
 ## Build
 
