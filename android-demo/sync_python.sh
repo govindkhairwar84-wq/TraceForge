@@ -29,6 +29,14 @@ def inspect_wal_search(path, query):
 def list_download_wals(directory):
     from cassetteagent_bridge import list_download_wals as _l
     return _l(directory)
+
+def wal_stats(path):
+    from cassetteagent_bridge import wal_stats as _st
+    return _st(path)
+
+def replay_check(path, method, url, body_text=""):
+    from cassetteagent_bridge import replay_check as _r
+    return _r(path, method, url, body_text)
 EOF
 fi
 echo "Synced cassetteagent -> $DEST"

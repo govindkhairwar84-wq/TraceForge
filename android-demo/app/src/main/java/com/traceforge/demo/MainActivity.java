@@ -86,6 +86,17 @@ public class MainActivity extends AppCompatActivity {
         searchBtn.setOnClickListener(v -> searchWal());
         Button shareBtn = findViewById(R.id.shareBtn);
         shareBtn.setOnClickListener(v -> shareReport());
+        Button statsBtn = findViewById(R.id.statsBtn);
+        statsBtn.setOnClickListener(v -> {
+            if (currentPath == null) {
+                Toast.makeText(this, "Pick a WAL file first", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            runPy(() -> Python.getInstance().getModule("cassetteagent")
+                .callAttr("wal_stats", currentPath).toString());
+        });
+        Button replayBtn = findViewById(R.id.replayBtn);
+        replayBtn.setOnClickListener(v -> replayCheck());
         String saved = prefs.getString("last_wal", null);
         if (saved != null) {
             recentBtn.setText("Open recent: " + new File(saved).getName());
@@ -213,6 +224,36 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             Toast.makeText(this, "ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void replayCheck() {
+        if (currentPath == null) {
+            Toast.makeText(this, "Pick a WAL file first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        EditText methodInput = new EditText(this);
+        methodInput.setText("GET");
+        EditText urlInput = new EditText(this);
+        urlInput.setHint("https://api.example.com/v1/chat");
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.addView(methodInput);
+        box.addView(urlInput);
+        new AlertDialog.Builder(this)
+            .setTitle("Replay-check (offline)")
+            .setView(box)
+            .setPositiveButton("Replay", (dialog, which) -> {
+                String method = methodInput.getText().toString().trim();
+                String url = urlInput.getText().toString().trim();
+                if (method.isEmpty() || url.isEmpty()) {
+                    Toast.makeText(this, "Enter method and URL", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                runPy(() -> Python.getInstance().getModule("cassetteagent")
+                    .callAttr("replay_check", currentPath, method, url, "").toString());
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void showResult(String text) {

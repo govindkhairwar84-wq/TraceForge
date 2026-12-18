@@ -105,6 +105,61 @@ def list_download_wals(directory):
     names.sort(key=lambda n: os.path.getmtime(os.path.join(directory, n)), reverse=True)
     return names
 
+def wal_stats(path):
+    """Aggregate counts for the status bar (no bodies, no header values)."""
+    calls = load_calls(path)
+    by_status = {}
+    complete = 0
+    total_ms = 0.0
+    hosts = {}
+    for c in calls:
+        if c.response is not None:
+            complete += 1
+            if c.response.duration_ms is not None:
+                total_ms += float(c.response.duration_ms)
+            st = c.response.response.status if c.response.response else None
+        else:
+            st = None
+        by_status[st] = by_status.get(st, 0) + 1
+        try:
+            from urllib.parse import urlparse
+            host = urlparse(c.request.request.url).hostname or "?"
+        except Exception:
+            host = "?"
+        hosts[host] = hosts.get(host, 0) + 1
+    lines = [
+        f"WAL stats: {os.path.basename(path)}",
+        f"entries: {len(calls)}  complete: {complete}  incomplete: {len(calls) - complete}",
+        f"total_duration_ms: {total_ms:.1f}",
+        "",
+        "status counts:",
+    ]
+    for st in sorted(by_status, key=lambda s: (s is None, s)):
+        lines.append(f"  {st}: {by_status[st]}")
+    lines.append("")
+    lines.append("hosts:")
+    for h, n in sorted(hosts.items(), key=lambda kv: -kv[1]):
+        lines.append(f"  {h}: {n}")
+    return "\n".join(lines)
+
+def replay_check(path, method, url, body_text=""):
+    """Match one recorded call offline; print status/sha/size only (like CLI)."""
+    from cassetteagent.replay import Replayer, ReplayMiss, RecordedError
+    try:
+        rep = Replayer.from_wal(path)
+        got = rep.replay(method, url, body_text.encode("utf-8") if body_text else None)
+    except ReplayMiss as e:
+        return f"MISS: {e}"
+    except RecordedError as e:
+        return f"RECORDED ERROR: type={getattr(e, 'key', '?')} (message hidden)"
+    except Exception as e:
+        return f"ERROR: {type(e).__name__}: {e}"
+    body = got.body_bytes()
+    size = len(body) if body is not None else 0
+    import hashlib
+    sha = hashlib.sha256(body).hexdigest()[:16] if body is not None else "-"
+    return f"status: {got.status}\nsize: {size}B\nsha256[:16]: {sha}..."
+
 def export_report(path, out_path):
     """Render the WAL as a Markdown report and write it to out_path.
 

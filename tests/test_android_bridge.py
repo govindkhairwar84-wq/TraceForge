@@ -119,5 +119,32 @@ class BridgeSearchAndListTests(unittest.TestCase):
         self.assertIn("sample.wal", names)
 
 
+class BridgeStatsReplayTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.wal = _make_wal(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_stats_counts_status_and_hosts(self):
+        out = bridge.wal_stats(self.wal)
+        self.assertIn("entries: 2", out)
+        self.assertIn("200: 1", out)
+        self.assertIn("api.example.com: 1", out)
+        self.assertNotIn("TOP-SECRET-KEY", out)
+
+    def test_replay_check_hits_recorded_call(self):
+        body = b'{"messages":[{"role":"user","content":"hi"}]}'
+        out = bridge.replay_check(
+            self.wal, "POST", "https://api.example.com/v1/chat", body.decode())
+        self.assertIn("status: 200", out)
+        self.assertNotIn("TOP-SECRET-KEY", out)
+
+    def test_replay_check_miss_is_reported(self):
+        out = bridge.replay_check(self.wal, "GET", "https://nope.example/x", "")
+        self.assertIn("MISS", out)
+
+
 if __name__ == "__main__":
     unittest.main()

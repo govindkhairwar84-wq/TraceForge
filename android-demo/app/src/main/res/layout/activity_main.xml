@@ -54,6 +54,18 @@
         android:layout_height="wrap_content"
         android:text="Share report" />
 
+    <Button
+        android:id="@+id/statsBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="WAL stats" />
+
+    <Button
+        android:id="@+id/replayBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Replay-check (offline)" />
+
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
