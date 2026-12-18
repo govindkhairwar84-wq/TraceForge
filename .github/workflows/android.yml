@@ -7,6 +7,7 @@ on:
     paths:
       - "android-demo/**"
       - "cassetteagent/**"
+      - "tests/test_android_bridge.py"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
@@ -56,7 +57,7 @@ jobs:
       - name: Sync cassetteagent into the app
         run: bash android-demo/sync_python.sh
 
-      - name: Build debug APK (Gradle 8.7)
+      - name: Build APK (Gradle 8.7)
         working-directory: android-demo
         env:
           ANDROID_HOME: ${{ runner.temp }}/android-sdk
@@ -65,6 +66,9 @@ jobs:
           curl -sL -o /tmp/gradle-8.7-bin.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q -o /tmp/gradle-8.7-bin.zip -d "$HOME"
           "$HOME/gradle-8.7/bin/gradle" --no-daemon assembleDebug
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            "$HOME/gradle-8.7/bin/gradle" --no-daemon assembleRelease
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
@@ -73,11 +77,21 @@ jobs:
           path: android-demo/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Upload release APK artifact (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: traceforge-android-release
+          path: android-demo/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+
       - name: Create GitHub Release with APK (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: android-demo/app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            android-demo/app/build/outputs/apk/debug/app-debug.apk
+            android-demo/app/build/outputs/apk/release/app-release-unsigned.apk
           name: TraceForge Android ${{ github.ref_name }}
           body: |
             TraceForge Android demo APK (Chaquopy prototype, arm64-v8a).

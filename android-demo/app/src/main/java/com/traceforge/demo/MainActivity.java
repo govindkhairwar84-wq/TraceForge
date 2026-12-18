@@ -151,15 +151,43 @@ public class MainActivity extends AppCompatActivity {
                 com.chaquo.python.PyObject names = Python.getInstance().getModule("cassetteagent")
                     .callAttr("list_download_wals", dir.getAbsolutePath());
                 StringBuilder sb = new StringBuilder("WAL files in Download:\n");
+                java.util.List<String> walNames = new java.util.ArrayList<>();
                 if (names != null) {
                     for (Object n : names.asList()) {
-                        sb.append("- ").append(String.valueOf(n)).append("\n");
+                        walNames.add(String.valueOf(n));
                     }
                 }
-                if (sb.length() <= 22) {
+                if (walNames.isEmpty()) {
                     sb.append("(none found)");
+                } else {
+                    for (int i = 0; i < walNames.size(); i++) {
+                        sb.append(">").append(i + 1).append("< ")
+                          .append(walNames.get(i)).append("\n");
+                    }
+                    sb.append("\nTap a number to open that file.");
                 }
                 result = sb.toString();
+                final java.util.List<String> walNamesFinal = walNames;
+                final File dlDir = dir;
+                final String r2 = result;
+                runOnUiThread(() -> {
+                    if (walNamesFinal.isEmpty()) {
+                        showResult(r2);
+                        return;
+                    }
+                    SpannableString sp = new SpannableString(r2);
+                    Matcher m = Pattern.compile("(?m)^>(\\d+)< ").matcher(r2);
+                    while (m.find()) {
+                        int idx = Integer.parseInt(m.group(1)) - 1;
+                        sp.setSpan(new ClickableSpan() {
+                            @Override public void onClick(View widget) {
+                                openDownloadWal(dlDir, walNamesFinal.get(idx));
+                            }
+                        }, m.start(), m.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    output.setText(sp, TextView.BufferType.SPANNABLE);
+                });
+                return;
             } catch (Exception e) {
                 result = "ERROR: " + e.getMessage();
             }
@@ -320,6 +348,38 @@ public class MainActivity extends AppCompatActivity {
             .putString("last_wal", path)
             .putString("recent_wals", String.join("\n", hist))
             .apply();
+    }
+
+    private void openDownloadWal(File dir, String name) {
+        File src = new File(dir, name);
+        if (!src.exists()) {
+            Toast.makeText(this, "File no longer exists: " + name,
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            String result;
+            try {
+                File tmp = File.createTempFile("picked_", ".wal", getCacheDir());
+                try (java.io.FileInputStream in = new java.io.FileInputStream(src);
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                currentPath = tmp.getAbsolutePath();
+                currentName = tmp.getName();
+                rememberRecent(currentPath);
+                result = Python.getInstance().getModule("cassetteagent")
+                    .callAttr("inspect_wal", currentPath, -1).toString();
+            } catch (Exception e) {
+                result = "ERROR: " + e.getMessage();
+            }
+            String r = result;
+            runOnUiThread(() -> showResult(r));
+        }).start();
     }
 
     private void showResult(String text) {
