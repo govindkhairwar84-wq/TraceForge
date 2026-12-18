@@ -36,3 +36,10 @@ android-demo/app/src/main/python/cassetteagent/
 android-demo/.gradle/
 *.apk
 local.properties
+
+# Stray local build leftovers (not part of the repo)
+agentcassette/
+traceforge/
+traceforge.wal
+smoke_report/
+build-python.properties

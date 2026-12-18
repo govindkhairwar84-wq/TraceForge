@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/govindkhairwar84-wq/TraceForge/actions/workflows/ci.yml/badge.svg)](https://github.com/govindkhairwar84-wq/TraceForge/actions/workflows/ci.yml)
 [![Android APK](https://github.com/govindkhairwar84-wq/TraceForge/actions/workflows/android.yml/badge.svg)](https://github.com/govindkhairwar84-wq/TraceForge/actions/workflows/android.yml)
+[![codecov](https://codecov.io/gh/govindkhairwar84-wq/TraceForge/graph/badge.svg)](https://codecov.io/gh/govindkhairwar84-wq/TraceForge)
 [![PyPI](https://img.shields.io/pypi/v/cassetteagent.svg)](https://pypi.org/project/cassetteagent/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -9,6 +10,28 @@ Record, replay, fork and shrink the HTTP traffic of AI agents.
 CassetteAgent sits between your agent and an LLM/API as a mitmproxy addon,
 writes every call to an append-only `.wal` file, and can serve the exact
 recorded responses back offline.
+
+- **Use it anywhere:** Linux, macOS, Windows, Android/Termux and the
+  Android APK (`android-demo/`) all run the same WAL library.
+- **Bring your own key:** no provider key is stored; keys live in
+  request headers and are redacted before anything touches disk.
+
+## Contents
+
+- [See it in action](#see-it-in-action-30-second-demo)
+- [Read this first (safety)](#read-this-first-safety)
+- [What is verified (and what is not)](#what-is-verified-and-what-is-not)
+- [Platforms](#platforms)
+- [Quickstart: record](#quickstart-record)
+- [Quickstart: replay](#quickstart-replay)
+- [Command line](#command-line-cassetteagent)
+- [Android app](#android-app)
+- [Components](#components)
+- [Core idea](#core-idea)
+- [Run the tests](#run-the-tests)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
 
 ## See it in action (30-second demo)
 
@@ -299,6 +322,35 @@ replayer = Replayer(calls)             # offline replay matching
 hit = replayer.match("POST", "https://api.anthropic.com/v1/messages",
                      body=b'{"messages":[]}')
 ```
+
+## Android app
+
+`android-demo/` contains a Chaquopy prototype APK (app v0.5, Python
+3.13): inspect/search/export/share `.wal` files on-device, with the
+same redaction guarantees as the CLI. GitHub Actions builds it on
+every push and attaches APKs to `v*` tag releases. See
+[`android-demo/README.md`](android-demo/README.md) for features,
+build steps and limits (notably: no live mitmproxy recording in the
+prototype).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for requirements, test
+commands, branch/PR conventions and the provider-key safety rules.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for how recorded WAL files must be
+handled and how to report a vulnerability (never paste real keys or
+WAL bodies).
+
+## Versions
+
+| Component | Version | Source |
+|---|---|---|
+| `cassetteagent` (PyPI) | 0.1.3 | `pyproject.toml` / [CHANGELOG.md](CHANGELOG.md) |
+| Android app | 0.5 | `android-demo/app/build.gradle` |
+| WAL schema | v1 | `docs/WAL.md` |
 
 ## License
 

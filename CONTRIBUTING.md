@@ -1,9 +1,25 @@
 # Contributing
 
-## Requirements
+Thanks for helping improve CassetteAgent. This guide covers setup,
+testing, and the safety rules that apply to every change.
 
-- Python >= 3.11
+## Repository layout
+
+```
+cassetteagent/   Core library (WAL, proxy, replay, fork, shrink, dashboard)
+tests/           unittest suite (stdlib runner; pytest also works)
+docs/            WAL.md, PROVIDERS.md, C2-FORKING.md
+examples/        Smoke helpers (no external calls)
+android-demo/    Chaquopy Android prototype (see android-demo/README.md)
+.github/         Workflows, issue/PR templates, Dependabot
+```
+
+## Development setup
+
+- Python >= 3.11 (3.13 recommended)
 - `pip install -e '.[proxy,dev]'` for the proxy and test extras
+- Android demo additionally needs JDK 17, Android SDK 34 and
+  Gradle 8.7 — see `android-demo/README.md`
 
 ## Run the tests
 
@@ -49,3 +65,20 @@ report" issue template using sanitized output only.
 
 Follow the surrounding code style. CassetteAgent uses the standard library test
 runner (`unittest`), not pytest-specific features.
+
+## Pull request checklist
+
+- [ ] Tests added/updated and the full suite passes locally
+- [ ] No `.wal` files, reports, API keys or other secrets included
+- [ ] Redaction behavior (if touched) covered by a test
+- [ ] Docs updated (`README.md` / `docs/` / `CHANGELOG.md`) when behavior changes
+- [ ] Platform-specific skips carry an explicit reason
+
+## Releases
+
+- Library: bump `version` in `pyproject.toml`, update `CHANGELOG.md`,
+  cut a GitHub release — `publish.yml` publishes to PyPI via Trusted
+  Publishing (no stored token).
+- Android: bump `versionCode`/`versionName` in
+  `android-demo/app/build.gradle`, then push a `v*` tag — the Android
+  workflow builds debug + release APKs and attaches them to the release.
