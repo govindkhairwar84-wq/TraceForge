@@ -110,6 +110,7 @@ Known limits:
 | macOS | Verified (CI) on Python 3.11, 3.12 and 3.13. Python >= 3.11. |
 | Windows | Unit tests pass in CI (316 pass, 66 skipped in the core matrix on Python 3.11/3.12/3.13; 318 pass, 64 skipped in the Windows proxy job on Python 3.11). The mitmproxy runtime is exercised on Windows by a dedicated CI job (proxy extra + local smoke test, HTTP and HTTPS legs pass). Workspace snapshot/restore is not available (needs `O_NOFOLLOW`/`O_DIRECTORY`), so its tests skip. File mode `0600` is not enforced. |
 | Android / Termux | Runs on proot Debian (verified in this environment); not a claim of native Termux support. |
+| Android app (Chaquopy) | Prototype APK (`android-demo/`): inspect/search/export/share `.wal` files on-device. Auto-built by GitHub Actions; see `android-demo/README.md`. No live mitmproxy recording in the prototype. |
 
 The cross-platform matrix is an informational workflow (`continue-on-error`); a
 green matrix does not by itself claim provider compatibility.
