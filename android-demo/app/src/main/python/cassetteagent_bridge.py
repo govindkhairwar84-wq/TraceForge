@@ -160,6 +160,32 @@ def replay_check(path, method, url, body_text=""):
     sha = hashlib.sha256(body).hexdigest()[:16] if body is not None else "-"
     return f"status: {got.status}\nsize: {size}B\nsha256[:16]: {sha}..."
 
+def export_regression_wal(path, out_path):
+    """Export a regression WAL: complete calls only, request bodies stripped.
+
+    Mirrors the CLI `export` behavior (no failure oracle on-device, so
+    every complete call is kept). Headers stay redacted; response
+    bodies kept for replay. Returns a summary line (no secrets).
+    """
+    from cassetteagent.shrink_export import export_regression
+    from cassetteagent.trace_clean import split_incomplete
+    calls = load_calls(path)
+    complete, dropped = split_incomplete(calls)
+    if not complete:
+        return "ERROR: no complete calls to export"
+    meta = export_regression(
+        complete,
+        lambda subset: len(subset) == len(complete),
+        out_path,
+        include_request_bodies=False,
+    )
+    return (
+        f"exported: {meta.get('shrunk')} calls -> {os.path.basename(out_path)}\n"
+        f"original: {meta.get('original')}  dropped_incomplete: {meta.get('dropped_incomplete')}\n"
+        f"possible_secret: {str(bool(meta.get('possible_secret'))).lower()} "
+        f"(check the file before sharing it)"
+    )
+
 def export_report(path, out_path):
     """Render the WAL as a Markdown report and write it to out_path.
 

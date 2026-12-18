@@ -37,6 +37,10 @@ def wal_stats(path):
 def replay_check(path, method, url, body_text=""):
     from cassetteagent_bridge import replay_check as _r
     return _r(path, method, url, body_text)
+
+def export_regression_wal(path, out_path):
+    from cassetteagent_bridge import export_regression_wal as _x
+    return _x(path, out_path)
 EOF
 fi
 echo "Synced cassetteagent -> $DEST"

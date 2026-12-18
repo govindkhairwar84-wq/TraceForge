@@ -69,16 +69,25 @@ public class MainActivity extends AppCompatActivity {
         exportBtn.setOnClickListener(v -> exportReport());
         Button recentBtn = findViewById(R.id.recentBtn);
         recentBtn.setOnClickListener(v -> {
-            String saved = prefs.getString("last_wal", null);
-            if (saved == null || !new File(saved).exists()) {
+            java.util.List<String> hist = recentHistory();
+            if (hist.isEmpty()) {
                 Toast.makeText(this, "No recent WAL yet — pick a file first",
                     Toast.LENGTH_SHORT).show();
                 return;
             }
-            currentPath = saved;
-            currentName = new File(saved).getName();
-            runPy(() -> Python.getInstance().getModule("cassetteagent")
-                .callAttr("inspect_wal", currentPath, -1).toString());
+            String[] names = new String[hist.size()];
+            for (int i = 0; i < hist.size(); i++) {
+                names[i] = new File(hist.get(i)).getName();
+            }
+            new AlertDialog.Builder(this)
+                .setTitle("Recent WAL files (newest first)")
+                .setItems(names, (dialog, which) -> {
+                    currentPath = hist.get(which);
+                    currentName = names[which];
+                    runPy(() -> Python.getInstance().getModule("cassetteagent")
+                        .callAttr("inspect_wal", currentPath, -1).toString());
+                })
+                .show();
         });
         Button downloadsBtn = findViewById(R.id.downloadsBtn);
         downloadsBtn.setOnClickListener(v -> listDownloads());
@@ -97,6 +106,8 @@ public class MainActivity extends AppCompatActivity {
         });
         Button replayBtn = findViewById(R.id.replayBtn);
         replayBtn.setOnClickListener(v -> replayCheck());
+        Button exportWalBtn = findViewById(R.id.exportWalBtn);
+        exportWalBtn.setOnClickListener(v -> exportWal());
         String saved = prefs.getString("last_wal", null);
         if (saved != null) {
             recentBtn.setText("Open recent: " + new File(saved).getName());
@@ -118,9 +129,9 @@ public class MainActivity extends AppCompatActivity {
                 }
                 currentPath = tmp.getAbsolutePath();
                 currentName = tmp.getName();
-                prefs.edit().putString("last_wal", currentPath).apply();
+                rememberRecent(currentPath);
                 Button recentBtn = findViewById(R.id.recentBtn);
-                recentBtn.setText("Open recent: " + currentName);
+                recentBtn.setText("Open recent WALs");
                 result = Python.getInstance().getModule("cassetteagent")
                     .callAttr("inspect_wal", currentPath, -1).toString();
             } catch (Exception e) {
@@ -254,6 +265,61 @@ public class MainActivity extends AppCompatActivity {
             })
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+    private void exportWal() {
+        if (currentPath == null) {
+            Toast.makeText(this, "Pick a WAL file first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            String result;
+            try {
+                String base = currentName == null ? "trace" : currentName;
+                if (base.endsWith(".wal")) {
+                    base = base.substring(0, base.length() - 4);
+                }
+                File dir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS);
+                File out = new File(dir, base + "-regression.wal");
+                result = Python.getInstance().getModule("cassetteagent")
+                    .callAttr("export_regression_wal", currentPath, out.getAbsolutePath())
+                    .toString();
+            } catch (Exception e) {
+                result = "ERROR: " + e.getMessage();
+            }
+            String r = result;
+            runOnUiThread(() -> {
+                showResult(r);
+                Toast.makeText(this, r, Toast.LENGTH_LONG).show();
+            });
+        }).start();
+    }
+
+    private java.util.List<String> recentHistory() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        String blob = prefs.getString("recent_wals", prefs.getString("last_wal", ""));
+        if (blob != null && !blob.isEmpty()) {
+            for (String p : blob.split("\n")) {
+                if (!p.isEmpty() && new File(p).exists()) {
+                    out.add(p);
+                }
+            }
+        }
+        return out;
+    }
+
+    private void rememberRecent(String path) {
+        java.util.List<String> hist = recentHistory();
+        hist.remove(path);
+        hist.add(0, path);
+        while (hist.size() > 10) {
+            hist.remove(hist.size() - 1);
+        }
+        prefs.edit()
+            .putString("last_wal", path)
+            .putString("recent_wals", String.join("\n", hist))
+            .apply();
     }
 
     private void showResult(String text) {

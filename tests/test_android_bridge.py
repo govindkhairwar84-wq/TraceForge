@@ -146,5 +146,23 @@ class BridgeStatsReplayTests(unittest.TestCase):
         self.assertIn("MISS", out)
 
 
+class BridgeExportWalTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.wal = _make_wal(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_export_writes_regression_wal_without_request_bodies_or_secrets(self):
+        out = os.path.join(self.tmp.name, "regression.wal")
+        summary = bridge.export_regression_wal(self.wal, out)
+        self.assertIn("exported:", summary)
+        raw = Path(out).read_text(encoding="utf-8")
+        self.assertNotIn("TOP-SECRET-KEY", raw)
+        # Request bodies are stripped by default (CLI export policy).
+        self.assertNotIn('"content":"hi"', raw)
+
+
 if __name__ == "__main__":
     unittest.main()
