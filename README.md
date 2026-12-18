@@ -1,5 +1,10 @@
 # CassetteAgent
 
+[![CI](https://github.com/govindkhairwar84-wq/TraceForge/actions/workflows/ci.yml/badge.svg)](https://github.com/govindkhairwar84-wq/TraceForge/actions/workflows/ci.yml)
+[![Android APK](https://github.com/govindkhairwar84-wq/TraceForge/actions/workflows/android.yml/badge.svg)](https://github.com/govindkhairwar84-wq/TraceForge/actions/workflows/android.yml)
+[![PyPI](https://img.shields.io/pypi/v/cassetteagent.svg)](https://pypi.org/project/cassetteagent/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Record, replay, fork and shrink the HTTP traffic of AI agents.
 CassetteAgent sits between your agent and an LLM/API as a mitmproxy addon,
 writes every call to an append-only `.wal` file, and can serve the exact
