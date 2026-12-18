@@ -1,0 +1,46 @@
+name: Android APK test report
+description: Report testing the TraceForge Android (Chaquopy) demo APK on a device. Never paste a real API key or a raw .wal file — reports must stay redacted.
+title: "[android] "
+labels: ["android"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device / Android version
+      description: Phone model and Android version (e.g. Vivo Y-series, Android 14).
+    validations:
+      required: true
+  - type: dropdown
+    id: feature
+    attributes:
+      label: Feature tested
+      options:
+        - Inspect demo WAL
+        - Pick a .wal file (entry list)
+        - Tap entry for details
+        - Export report (.md) to Download
+        - Share report
+        - Open recent WAL
+        - List WALs in Download
+        - Search this WAL
+        - Install / update APK
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works as expected
+        - Works, minor issue
+        - Fails / broken
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What you tapped and what you saw. Redact any secrets — never paste API keys or unredacted WAL content.
+      placeholder: e.g. Picked traceforge-sample.wal, tapped #1, saw Authorization [REDACTED], duration 37ms.
+    validations:
+      required: false
