@@ -1,5 +1,6 @@
 import tempfile, os
 from cassetteagent import WalWriter, load_calls
+from cassetteagent.dashboard import render_trace_markdown
 
 def inspect_demo():
     fd, path = tempfile.mkstemp(suffix=".wal")
@@ -77,3 +78,17 @@ def inspect_wal(path, selected=-1):
         lines.append("")
         lines.append("Tap an entry number to see details.")
     return "\n".join(lines)
+
+def export_report(path, out_path):
+    """Render the WAL as a Markdown report and write it to out_path.
+
+    Uses the library's own dashboard renderer (redacted headers,
+    counts only for errors). Returns the written path.
+    """
+    calls = load_calls(path)
+    md = render_trace_markdown(calls)
+    header = "# CassetteAgent trace report\n\n"
+    header += f"- file: `{os.path.basename(path)}`\n- entries: {len(calls)}\n\n"
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(header + md + "\n")
+    return out_path

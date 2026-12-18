@@ -24,6 +24,18 @@
         android:layout_height="wrap_content"
         android:text="Pick a .wal file" />
 
+    <Button
+        android:id="@+id/exportBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Export report (.md)" />
+
+    <Button
+        android:id="@+id/recentBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Open recent WAL" />
+
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"

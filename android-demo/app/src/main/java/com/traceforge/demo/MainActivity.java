@@ -1,15 +1,18 @@
 package com.traceforge.demo;
 
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
 import android.view.View;
-import android.widget.Button;
+import android.widget	Button;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
@@ -24,6 +27,8 @@ import java.util.regex.Pattern;
 public class MainActivity extends AppCompatActivity {
     private TextView output;
     private String currentPath;
+    private String currentName;
+    private SharedPreferences prefs;
     private final ActivityResultLauncher<Intent> picker =
         registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
             if (result.getResultCode() != RESULT_OK || result.getData() == null
@@ -41,19 +46,34 @@ public class MainActivity extends AppCompatActivity {
         if (!Python.isStarted()) {
             Python.start(new AndroidPlatform(this));
         }
+        prefs = getSharedPreferences("traceforge_recent", MODE_PRIVATE);
         output = findViewById(R.id.output);
         output.setMovementMethod(LinkMovementMethod.getInstance());
         Button demoBtn = findViewById(R.id.inspectBtn);
-        demoBtn.setOnClickListener(v -> runPy(() -> {
-            return Python.getInstance().getModule("cassetteagent")
-                .callAttr("inspect_demo").toString();
-        }));
+        demoBtn.setOnClickListener(v -> runPy(() ->
+            Python.getInstance().getModule("cassetteagent")
+                .callAttr("inspect_demo").toString()));
         Button pickBtn = findViewById(R.id.pickBtn);
         pickBtn.setOnClickListener(v -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
             picker.launch(intent);
+        });
+        Button exportBtn = findViewById(R.id.exportBtn);
+        exportBtn.setOnClickListener(v -> exportReport());
+        Button recentBtn = findViewById(R.id.recentBtn);
+        recentBtn.setOnClickListener(v -> {
+            String saved = prefs.getString("last_wal", null);
+            if (saved == null || !new File(saved).exists()) {
+                Toast.makeText(this, "No recent WAL yet — pick a file first",
+                    Toast.LENGTH_SHORT).show();
+                return;
+            }
+            currentPath = saved;
+            currentName = new File(saved).getName();
+            runPy(() -> Python.getInstance().getModule("cassetteagent")
+                .callAttr("inspect_wal", currentPath, -1).toString());
         });
     }
 
@@ -71,6 +91,10 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
                 currentPath = tmp.getAbsolutePath();
+                currentName = tmp.getName();
+                prefs.edit().putString("last_wal", currentPath).apply();
+                Button recentBtn = findViewById(R.id.recentBtn);
+                recentBtn.setText("Open recent: " + currentName);
                 result = Python.getInstance().getModule("cassetteagent")
                     .callAttr("inspect_wal", currentPath, -1).toString();
             } catch (Exception e) {
@@ -78,6 +102,35 @@ public class MainActivity extends AppCompatActivity {
             }
             String r = result;
             runOnUiThread(() -> showResult(r));
+        }).start();
+    }
+
+    private void exportReport() {
+        if (currentPath == null) {
+            Toast.makeText(this, "Pick a WAL file first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            String result;
+            try {
+                String base = currentName == null ? "trace" : currentName;
+                if (base.endsWith(".wal")) {
+                    base = base.substring(0, base.length() - 4);
+                }
+                File dir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS);
+                File out = new File(dir, base + "-report.md");
+                Python.getInstance().getModule("cassetteagent")
+                    .callAttr("export_report", currentPath, out.getAbsolutePath());
+                result = "Report saved:\nDownload/" + out.getName();
+            } catch (Exception e) {
+                result = "ERROR: " + e.getMessage();
+            }
+            String r = result;
+            runOnUiThread(() -> {
+                showResult(r);
+                Toast.makeText(this, r, Toast.LENGTH_LONG).show();
+            });
         }).start();
     }
 

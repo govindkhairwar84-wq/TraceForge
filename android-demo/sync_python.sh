@@ -13,6 +13,14 @@ if ! grep -q "def inspect_demo" "$DEST/__init__.py"; then
 def inspect_demo():
     from cassetteagent_bridge import inspect_demo as _d
     return _d()
+
+def inspect_wal(path, selected=-1):
+    from cassetteagent_bridge import inspect_wal as _w
+    return _w(path, selected)
+
+def export_report(path, out_path):
+    from cassetteagent_bridge import export_report as _e
+    return _e(path, out_path)
 EOF
 fi
 echo "Synced cassetteagent -> $DEST"
