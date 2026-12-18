@@ -79,6 +79,32 @@ def inspect_wal(path, selected=-1):
         lines.append("Tap an entry number to see details.")
     return "\n".join(lines)
 
+def inspect_wal_search(path, query):
+    """Filter entries by case-insensitive substring match on URL."""
+    calls = load_calls(path)
+    q = (query or "").strip().lower()
+    lines = [f"Search: {query!r}"]
+    hits = 0
+    for i, c in enumerate(calls, 1):
+        req = c.request.request
+        if q and q not in req.url.lower():
+            continue
+        status = c.response.response.status if c.response and c.response.response else "pending"
+        lines.append(f"#{i} {req.method} {req.url} -> {status}")
+        hits += 1
+    if hits == 0:
+        lines.append("(no matches)")
+    return "\n".join(lines)
+
+def list_download_wals(directory):
+    """Return .wal file names in directory, newest first."""
+    try:
+        names = [n for n in os.listdir(directory) if n.lower().endswith(".wal")]
+    except OSError:
+        return []
+    names.sort(key=lambda n: os.path.getmtime(os.path.join(directory, n)), reverse=True)
+    return names
+
 def export_report(path, out_path):
     """Render the WAL as a Markdown report and write it to out_path.
 
@@ -91,4 +117,10 @@ def export_report(path, out_path):
     header += f"- file: `{os.path.basename(path)}`\n- entries: {len(calls)}\n\n"
     with open(out_path, "w", encoding="utf-8") as fh:
         fh.write(header + md + "\n")
+    return out_path
+
+def export_report_copy(path, out_path):
+    """Copy an existing report file to out_path (used for share intents)."""
+    with open(path, "rb") as src, open(out_path, "wb") as dst:
+        dst.write(src.read())
     return out_path

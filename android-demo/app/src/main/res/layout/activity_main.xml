@@ -36,6 +36,24 @@
         android:layout_height="wrap_content"
         android:text="Open recent WAL" />
 
+    <Button
+        android:id="@+id/downloadsBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="List WALs in Download" />
+
+    <Button
+        android:id="@+id/searchBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Search this WAL" />
+
+    <Button
+        android:id="@+id/shareBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Share report" />
+
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"

@@ -5,17 +5,21 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.text.InputType;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.FileProvider;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
 import java.io.File;
@@ -28,6 +32,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView output;
     private String currentPath;
     private String currentName;
+    private String lastReportPath;
     private SharedPreferences prefs;
     private final ActivityResultLauncher<Intent> picker =
         registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -75,6 +80,16 @@ public class MainActivity extends AppCompatActivity {
             runPy(() -> Python.getInstance().getModule("cassetteagent")
                 .callAttr("inspect_wal", currentPath, -1).toString());
         });
+        Button downloadsBtn = findViewById(R.id.downloadsBtn);
+        downloadsBtn.setOnClickListener(v -> listDownloads());
+        Button searchBtn = findViewById(R.id.searchBtn);
+        searchBtn.setOnClickListener(v -> searchWal());
+        Button shareBtn = findViewById(R.id.shareBtn);
+        shareBtn.setOnClickListener(v -> shareReport());
+        String saved = prefs.getString("last_wal", null);
+        if (saved != null) {
+            recentBtn.setText("Open recent: " + new File(saved).getName());
+        }
     }
 
     private void inspectUri(Uri uri) {
@@ -105,6 +120,52 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    private void listDownloads() {
+        new Thread(() -> {
+            String result;
+            try {
+                File dir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS);
+                Object names = Python.getInstance().getModule("cassetteagent")
+                    .callAttr("list_download_wals", dir.getAbsolutePath());
+                StringBuilder sb = new StringBuilder("WAL files in Download:\n");
+                if (names != null) {
+                    for (Object n : (Iterable<?>) names.asList()) {
+                        sb.append("- ").append(String.valueOf(n)).append("\n");
+                    }
+                }
+                if (sb.length() <= 22) {
+                    sb.append("(none found)");
+                }
+                result = sb.toString();
+            } catch (Exception e) {
+                result = "ERROR: " + e.getMessage();
+            }
+            String r = result;
+            runOnUiThread(() -> showResult(r));
+        }).start();
+    }
+
+    private void searchWal() {
+        if (currentPath == null) {
+            Toast.makeText(this, "Pick a WAL file first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setHint("URL substring, e.g. example.com");
+        new AlertDialog.Builder(this)
+            .setTitle("Search this WAL")
+            .setView(input)
+            .setPositiveButton("Search", (dialog, which) -> {
+                String q = input.getText().toString();
+                runPy(() -> Python.getInstance().getModule("cassetteagent")
+                    .callAttr("inspect_wal_search", currentPath, q).toString());
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
     private void exportReport() {
         if (currentPath == null) {
             Toast.makeText(this, "Pick a WAL file first", Toast.LENGTH_SHORT).show();
@@ -122,6 +183,7 @@ public class MainActivity extends AppCompatActivity {
                 File out = new File(dir, base + "-report.md");
                 Python.getInstance().getModule("cassetteagent")
                     .callAttr("export_report", currentPath, out.getAbsolutePath());
+                lastReportPath = out.getAbsolutePath();
                 result = "Report saved:\nDownload/" + out.getName();
             } catch (Exception e) {
                 result = "ERROR: " + e.getMessage();
@@ -132,6 +194,25 @@ public class MainActivity extends AppCompatActivity {
                 Toast.makeText(this, r, Toast.LENGTH_LONG).show();
             });
         }).start();
+    }
+
+    private void shareReport() {
+        if (lastReportPath == null) {
+            Toast.makeText(this, "Export a report first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            File f = new File(lastReportPath);
+            Uri uri = FileProvider.getUriForFile(this, "com.traceforge.demo.fileprovider", f);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.putExtra(Intent.EXTRA_SUBJECT, "CassetteAgent trace report");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, "Share report"));
+        } catch (Exception e) {
+            Toast.makeText(this, "ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void showResult(String text) {

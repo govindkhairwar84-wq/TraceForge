@@ -21,6 +21,14 @@ def inspect_wal(path, selected=-1):
 def export_report(path, out_path):
     from cassetteagent_bridge import export_report as _e
     return _e(path, out_path)
+
+def inspect_wal_search(path, query):
+    from cassetteagent_bridge import inspect_wal_search as _s
+    return _s(path, query)
+
+def list_download_wals(directory):
+    from cassetteagent_bridge import list_download_wals as _l
+    return _l(directory)
 EOF
 fi
 echo "Synced cassetteagent -> $DEST"
