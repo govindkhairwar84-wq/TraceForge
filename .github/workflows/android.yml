@@ -31,10 +31,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Python 3.11 (for Chaquopy build)
+      - name: Set up Python 3.13 (for Chaquopy build)
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.13"
+
+      - name: Resolve Python 3.13 interpreter path
+        run: |
+          echo "PYTHON313_PATH=$(which python3.13)" >> "$GITHUB_ENV"
 
       - name: Install Android SDK (cmdline-tools)
         env:
@@ -62,10 +66,17 @@ jobs:
         env:
           ANDROID_HOME: ${{ runner.temp }}/android-sdk
           ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
+          PYTHON313: ${{ env.PYTHON313_PATH }}
         run: |
           curl -sL -o /tmp/gradle-8.7-bin.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q -o /tmp/gradle-8.7-bin.zip -d "$HOME"
-          "$HOME/gradle-8.7/bin/gradle" --no-daemon assembleDebug
+          # Chaquopy 17 needs a 3.13 build interpreter; install one alongside
+          # the setup-python 3.13 and point buildPython at it via a local file.
+          mkdir -p "$HOME/.gradle"
+          {
+            echo "chaquopy.python.buildPython=$PYTHON313"
+          } > build-python.properties
+          "$HOME/gradle-8.7/bin/gradle" --no-daemon assembleDebug -PchaquopyPythonBuildPython="$PYTHON313"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             "$HOME/gradle-8.7/bin/gradle" --no-daemon assembleRelease
           fi
