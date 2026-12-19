@@ -257,6 +257,7 @@ python3 -m unittest discover -s tests -t .
 
 See [`docs/C2-FORKING.md`](docs/C2-FORKING.md) for the scope and limitations of the fork components.
 See [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for provider proxy setup and which providers remain unverified.
+See [`docs/LIVE-RECORDING-ANDROID.md`](docs/LIVE-RECORDING-ANDROID.md) for the Android on-device live-recording design (VpnService + embedded recorder; research stage).
 
 ## Core idea
 
