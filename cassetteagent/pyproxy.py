@@ -26,10 +26,17 @@ import threading
 import time
 from urllib.parse import urlparse
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
+try:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+except Exception as _exc:  # pragma: no cover - exercised only without the extra
+    x509 = None  # type: ignore[assignment]
+    hashes = serialization = rsa = NameOID = None  # type: ignore[assignment]
+    _CRYPTOGRAPHY_IMPORT_ERROR = _exc
+else:
+    _CRYPTOGRAPHY_IMPORT_ERROR = None
 
 from .proxy import CassetteAgentRecorder
 
@@ -48,7 +55,16 @@ def _parse_ip(host: str):
 # certificates
 # --------------------------------------------------------------------------- #
 
+def _require_cryptography():
+    if _CRYPTOGRAPHY_IMPORT_ERROR is not None:
+        raise ImportError(
+            "cassetteagent.pyproxy needs the `cryptography` package "
+            "(install the `embedded` extra: pip install 'cassetteagent[embedded]')"
+        ) from _CRYPTOGRAPHY_IMPORT_ERROR
+
+
 def _key():
+    _require_cryptography()
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 

@@ -22,9 +22,30 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from cassetteagent.pyproxy import PyProxy, ensure_ca, host_cert
-from cassetteagent.proxy import CassetteAgentRecorder
-from cassetteagent import load_calls
+try:
+    import cryptography  # noqa: F401
+    _HAS_CRYPTO = True
+except Exception:
+    _HAS_CRYPTO = False
+
+if _HAS_CRYPTO:
+    from cassetteagent.pyproxy import PyProxy, ensure_ca, host_cert
+    from cassetteagent.proxy import CassetteAgentRecorder
+    from cassetteagent import load_calls
+else:
+    PyProxy = ensure_ca = host_cert = CassetteAgentRecorder = load_calls = None  # type: ignore[assignment]
+
+# The core (no-install) suite must stay green without the embedded
+# extra, so every pyproxy test skips explicitly when the optional
+# `cryptography` dependency is absent.
+requires_cryptography = unittest.skipUnless(
+    _HAS_CRYPTO, "requires the optional `embedded` extra (cryptography)")
+
+
+if _HAS_CRYPTO:
+    from cassetteagent.pyproxy import PyProxy, ensure_ca, host_cert
+    from cassetteagent.proxy import CassetteAgentRecorder
+    from cassetteagent import load_calls
 
 
 def _free_port() -> int:
@@ -49,6 +70,7 @@ class _UpstreamHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+@requires_cryptography
 class CaAndCertTests(unittest.TestCase):
     def test_ensure_ca_creates_and_reuses(self):
         with tempfile.TemporaryDirectory() as d:
@@ -70,6 +92,7 @@ class CaAndCertTests(unittest.TestCase):
             self.assertEqual(chain.count("BEGIN CERTIFICATE"), 2)
 
 
+@requires_cryptography
 class PyProxyEndToEndTests(unittest.TestCase):
     def test_records_https_exchange_into_wal(self):
         with tempfile.TemporaryDirectory() as d:
@@ -117,6 +140,12 @@ class PyProxyEndToEndTests(unittest.TestCase):
             finally:
                 proxy.stop()
                 up.shutdown()
+                # Close the WAL writer before deleting the temp dir:
+                # Windows cannot unlink an open file (WinError 32).
+                try:
+                    recorder.done()
+                except Exception:
+                    pass
 
             calls = load_calls(wal)
             self.assertEqual(len(calls), 1)

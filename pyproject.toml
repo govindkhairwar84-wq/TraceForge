@@ -17,6 +17,8 @@ cassetteagent = "cassetteagent.cli:main"
 [project.optional-dependencies]
 # real proxy recording (component 1, live mode)
 proxy = ["mitmproxy>=10"]
+# embedded pure-Python proxy (Android/Chaquopy, no mitmproxy needed)
+embedded = ["cryptography>=42"]
 # optional test runner; tests also run with stdlib `python -m unittest`
 dev = ["pytest>=7"]
 
