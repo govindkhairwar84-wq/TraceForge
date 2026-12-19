@@ -2,6 +2,7 @@ package com.traceforge.demo;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.VpnService;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -95,6 +96,8 @@ public class MainActivity extends AppCompatActivity {
         searchBtn.setOnClickListener(v -> searchWal());
         Button shareBtn = findViewById(R.id.shareBtn);
         shareBtn.setOnClickListener(v -> shareReport());
+        Button vpnBtn = findViewById(R.id.vpnBtn);
+        vpnBtn.setOnClickListener(v -> toggleVpn());
         Button liveStartBtn = findViewById(R.id.liveStartBtn);
         liveStartBtn.setOnClickListener(v -> startLiveProxy());
         Button liveStopBtn = findViewById(R.id.liveStopBtn);
@@ -420,6 +423,38 @@ public class MainActivity extends AppCompatActivity {
             String r = result;
             runOnUiThread(() -> showResult(r));
         }).start();
+    }
+
+    private void toggleVpn() {
+        Intent prepare = VpnService.prepare(this);
+        if (prepare != null) {
+            // System consent dialog; service starts in onActivityResult.
+            startActivityForResult(prepare, 0x5650);
+            Toast.makeText(this, "Allow VPN connection to start TraceForge capture",
+                Toast.LENGTH_LONG).show();
+            return;
+        }
+        startVpnService();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 0x5650 && resultCode == RESULT_OK) {
+            startVpnService();
+        }
+    }
+
+    private void startVpnService() {
+        Intent i = new Intent(this, TraceVpnService.class);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            startForegroundService(i);
+        } else {
+            startService(i);
+        }
+        showResult("VPN started (Phase 1: TUN pump draining; "
+            + "TCP forwarding to 127.0.0.1:18081 is next). "
+            + "Start the live proxy below to record.");
     }
 
     private void showResult(String text) {
