@@ -31,6 +31,19 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
     private TextView output;
+    private TextView statusTitle;
+    private TextView statusSub;
+    private View statusDot;
+    private Button statusActionBtn;
+    private TextView recentName;
+    private TextView recentMeta;
+    private Button recentBtn;
+    private Button statsBtn;
+    private Button searchBtn;
+    private Button replayBtn;
+    private Button exportBtn;
+    private Button shareBtn;
+    private Button exportWalBtn;
     private String currentPath;
     private String currentName;
     private String lastReportPath;
@@ -54,6 +67,12 @@ public class MainActivity extends AppCompatActivity {
         }
         prefs = getSharedPreferences("traceforge_recent", MODE_PRIVATE);
         output = findViewById(R.id.output);
+        statusTitle = findViewById(R.id.statusTitle);
+        statusSub = findViewById(R.id.statusSub);
+        statusDot = findViewById(R.id.statusDot);
+        statusActionBtn = findViewById(R.id.statusActionBtn);
+        recentName = findViewById(R.id.recentName);
+        recentMeta = findViewById(R.id.recentMeta);
         output.setMovementMethod(LinkMovementMethod.getInstance());
         Button demoBtn = findViewById(R.id.inspectBtn);
         demoBtn.setOnClickListener(v -> runPy(() ->
@@ -66,9 +85,9 @@ public class MainActivity extends AppCompatActivity {
             intent.setType("*/*");
             picker.launch(intent);
         });
-        Button exportBtn = findViewById(R.id.exportBtn);
+        exportBtn = findViewById(R.id.exportBtn);
         exportBtn.setOnClickListener(v -> exportReport());
-        Button recentBtn = findViewById(R.id.recentBtn);
+        recentBtn = findViewById(R.id.recentBtn);
         recentBtn.setOnClickListener(v -> {
             java.util.List<String> hist = recentHistory();
             if (hist.isEmpty()) {
@@ -92,18 +111,16 @@ public class MainActivity extends AppCompatActivity {
         });
         Button downloadsBtn = findViewById(R.id.downloadsBtn);
         downloadsBtn.setOnClickListener(v -> listDownloads());
-        Button searchBtn = findViewById(R.id.searchBtn);
+        searchBtn = findViewById(R.id.searchBtn);
         searchBtn.setOnClickListener(v -> searchWal());
-        Button shareBtn = findViewById(R.id.shareBtn);
+        shareBtn = findViewById(R.id.shareBtn);
         shareBtn.setOnClickListener(v -> shareReport());
         Button vpnBtn = findViewById(R.id.vpnBtn);
         vpnBtn.setOnClickListener(v -> toggleVpn());
         Button liveStartBtn = findViewById(R.id.liveStartBtn);
         liveStartBtn.setOnClickListener(v -> startLiveProxy());
         Button liveStopBtn = findViewById(R.id.liveStopBtn);
-        liveStopBtn.setOnClickListener(v -> runPy(() ->
-            Python.getInstance().getModule("cassetteagent")
-                .callAttr("stop_live_proxy").toString()));
+        liveStopBtn.setOnClickListener(v -> stopLiveProxyUi());
         Button liveStatusBtn = findViewById(R.id.liveStatusBtn);
         liveStatusBtn.setOnClickListener(v -> runPy(() -> {
             String conf = new File(getFilesDir(), "pyproxy-ca").getAbsolutePath();
@@ -115,7 +132,7 @@ public class MainActivity extends AppCompatActivity {
                 + "\n(Phase 1: point a browser/app proxy at 127.0.0.1:18081;"
                 + " VPN packet pump is the next step.)";
         }));
-        Button statsBtn = findViewById(R.id.statsBtn);
+        statsBtn = findViewById(R.id.statsBtn);
         statsBtn.setOnClickListener(v -> {
             if (currentPath == null) {
                 Toast.makeText(this, "Pick a WAL file first", Toast.LENGTH_SHORT).show();
@@ -124,14 +141,58 @@ public class MainActivity extends AppCompatActivity {
             runPy(() -> Python.getInstance().getModule("cassetteagent")
                 .callAttr("wal_stats", currentPath).toString());
         });
-        Button replayBtn = findViewById(R.id.replayBtn);
+        replayBtn = findViewById(R.id.replayBtn);
         replayBtn.setOnClickListener(v -> replayCheck());
-        Button exportWalBtn = findViewById(R.id.exportWalBtn);
+        exportWalBtn = findViewById(R.id.exportWalBtn);
         exportWalBtn.setOnClickListener(v -> exportWal());
-        String saved = prefs.getString("last_wal", null);
-        if (saved != null) {
-            recentBtn.setText("Open recent: " + new File(saved).getName());
+        statusActionBtn.setOnClickListener(v -> {
+            // Status pill mirrors the Live section buttons below.
+            startLiveProxy();
+        });
+        refreshStatusCard(false);
+        refreshRecentPreview();
+        refreshToolButtons();
+    }
+
+    private void refreshStatusCard(boolean running) {
+        if (statusTitle == null) return;
+        if (running) {
+            statusTitle.setText("Live proxy running");
+            statusSub.setText("127.0.0.1:18081 · Recording to live.wal");
+            statusDot.setBackgroundResource(R.drawable.tf_dot_running);
+            statusActionBtn.setText("Stop");
+        } else {
+            statusTitle.setText("Live proxy stopped");
+            statusSub.setText("127.0.0.1:18081 · Not recording");
+            statusDot.setBackgroundResource(R.drawable.tf_dot_stopped);
+            statusActionBtn.setText("Start proxy");
         }
+    }
+
+    private void refreshRecentPreview() {
+        java.util.List<String> hist = recentHistory();
+        if (hist.isEmpty()) {
+            if (recentName != null) recentName.setText("No recent file yet");
+            if (recentMeta != null) recentMeta.setText("Pick a .wal file to see it here");
+            return;
+        }
+        File f = new File(hist.get(0));
+        if (recentName != null) recentName.setText(f.getName());
+        if (recentMeta != null) {
+            long size = f.length();
+            String sizeText = size < 1024 ? size + " B" : (size / 1024) + " KB";
+            recentMeta.setText("Tap Open to inspect · " + sizeText);
+        }
+    }
+
+    private void refreshToolButtons() {
+        boolean has = currentPath != null && new File(currentPath).exists();
+        if (statsBtn != null) statsBtn.setEnabled(has);
+        if (searchBtn != null) searchBtn.setEnabled(has);
+        if (replayBtn != null) replayBtn.setEnabled(has);
+        if (exportBtn != null) exportBtn.setEnabled(has);
+        if (shareBtn != null) shareBtn.setEnabled(has && lastReportPath != null);
+        if (exportWalBtn != null) exportWalBtn.setEnabled(has);
     }
 
     private void inspectUri(Uri uri) {
@@ -150,15 +211,17 @@ public class MainActivity extends AppCompatActivity {
                 currentPath = tmp.getAbsolutePath();
                 currentName = tmp.getName();
                 rememberRecent(currentPath);
-                Button recentBtn = findViewById(R.id.recentBtn);
-                recentBtn.setText("Open recent WALs");
                 result = Python.getInstance().getModule("cassetteagent")
                     .callAttr("inspect_wal", currentPath, -1).toString();
             } catch (Exception e) {
                 result = "ERROR: " + e.getMessage();
             }
             String r = result;
-            runOnUiThread(() -> showResult(r));
+            runOnUiThread(() -> {
+                showResult(r);
+                refreshRecentPreview();
+                refreshToolButtons();
+            });
         }).start();
     }
 
@@ -398,7 +461,11 @@ public class MainActivity extends AppCompatActivity {
                 result = "ERROR: " + e.getMessage();
             }
             String r = result;
-            runOnUiThread(() -> showResult(r));
+            runOnUiThread(() -> {
+                showResult(r);
+                refreshRecentPreview();
+                refreshToolButtons();
+            });
         }).start();
     }
 
@@ -421,8 +488,22 @@ public class MainActivity extends AppCompatActivity {
                 result = "ERROR: " + e.getMessage();
             }
             String r = result;
-            runOnUiThread(() -> showResult(r));
+            runOnUiThread(() -> {
+                showResult(r);
+                refreshStatusCard(!r.startsWith("ERROR"));
+                refreshRecentPreview();
+                refreshToolButtons();
+            });
         }).start();
+    }
+
+    private void stopLiveProxyUi() {
+        runPy(() -> {
+            String s = Python.getInstance().getModule("cassetteagent")
+                .callAttr("stop_live_proxy").toString();
+            return s;
+        });
+        refreshStatusCard(false);
     }
 
     private void toggleVpn() {
