@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tf_primary">#2E7D32</color>
+    <color name="tf_primary_dark">#1B5E20</color>
+    <color name="tf_accent">#66BB6A</color>
+    <color name="tf_surface">#F5F7F5</color>
+    <color name="tf_card">#FFFFFF</color>
+    <color name="tf_text_primary">#212121</color>
+    <color name="tf_text_secondary">#616161</color>
+    <color name="tf_divider">#E0E0E0</color>
+    <color name="tf_error">#C62828</color>
+</resources>
