@@ -38,8 +38,10 @@ android-demo/.gradle/
 local.properties
 
 # Stray local build leftovers (not part of the repo)
+# NOTE: anchored to the repo root so android-demo/.../traceforge/ Java
+# packages are NOT accidentally ignored.
 agentcassette/
-traceforge/
+/traceforge/
 traceforge.wal
 smoke_report/
 build-python.properties
