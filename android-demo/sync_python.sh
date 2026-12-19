@@ -41,6 +41,22 @@ def replay_check(path, method, url, body_text=""):
 def export_regression_wal(path, out_path):
     from cassetteagent_bridge import export_regression_wal as _x
     return _x(path, out_path)
+
+def live_proxy_status():
+    from cassetteagent_bridge import live_proxy_status as _s
+    return _s()
+
+def start_live_proxy(wal_path, confdir, allowed_hosts="example.com", port=18081):
+    from cassetteagent_bridge import start_live_proxy as _st
+    return _st(wal_path, confdir, allowed_hosts, port)
+
+def stop_live_proxy():
+    from cassetteagent_bridge import stop_live_proxy as _sp
+    return _sp()
+
+def live_proxy_ca(confdir):
+    from cassetteagent_bridge import live_proxy_ca as _ca
+    return _ca(confdir)
 EOF
 fi
 echo "Synced cassetteagent -> $DEST"

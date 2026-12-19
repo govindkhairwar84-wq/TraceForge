@@ -205,3 +205,42 @@ def export_report_copy(path, out_path):
     with open(path, "rb") as src, open(out_path, "wb") as dst:
         dst.write(src.read())
     return out_path
+
+# --------------------------------------------------------------------------- #
+# Live proxy (pure-Python, embedded). Phase 1: local HTTP(S) proxy only —
+# the VpnService packet pump is the next step (docs/LIVE-RECORDING-ANDROID.md).
+# --------------------------------------------------------------------------- #
+
+_live_proxy = None
+
+def live_proxy_status():
+    if _live_proxy is not None:
+        return f"live proxy: RUNNING on 127.0.0.1:{_live_proxy.port} -> {_live_proxy.recorder.wal_path if hasattr(_live_proxy.recorder, 'wal_path') else '?'}"
+    return "live proxy: stopped (tap Start live proxy)"
+
+def start_live_proxy(wal_path, confdir, allowed_hosts="example.com", port=18081):
+    global _live_proxy
+    stop_live_proxy()
+    from cassetteagent.proxy import CassetteAgentRecorder
+    from cassetteagent.pyproxy import PyProxy
+    hosts = [h.strip() for h in str(allowed_hosts).split(",") if h.strip()]
+    recorder = CassetteAgentRecorder(wal_path=wal_path, allowed_hosts=hosts)
+    _live_proxy = PyProxy(recorder, confdir, port=int(port))
+    _live_proxy.start()
+    return f"live proxy started on 127.0.0.1:{port}\nWAL: {wal_path}\nhosts: {', '.join(hosts)}"
+
+def stop_live_proxy():
+    global _live_proxy
+    if _live_proxy is not None:
+        try:
+            _live_proxy.stop()
+        except Exception:
+            pass
+        _live_proxy = None
+    return "live proxy stopped"
+
+def live_proxy_ca(confdir):
+    """Return the CA cert PEM path text (for display / install instructions)."""
+    from cassetteagent.pyproxy import ensure_ca
+    ca_path, _, _ = ensure_ca(confdir)
+    return ca_path

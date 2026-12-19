@@ -8,7 +8,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="TraceForge Android Demo · v0.5"
+        android:text="TraceForge Android Demo · v0.6"
         android:textSize="20sp"
         android:textStyle="bold" />
 
@@ -71,6 +71,24 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Export regression WAL" />
+
+    <Button
+        android:id="@+id/liveStartBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Start live proxy (127.0.0.1:18081)" />
+
+    <Button
+        android:id="@+id/liveStopBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Stop live proxy" />
+
+    <Button
+        android:id="@+id/liveStatusBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Live proxy status / CA path" />
 
     <ScrollView
         android:layout_width="match_parent"

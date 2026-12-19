@@ -95,6 +95,23 @@ public class MainActivity extends AppCompatActivity {
         searchBtn.setOnClickListener(v -> searchWal());
         Button shareBtn = findViewById(R.id.shareBtn);
         shareBtn.setOnClickListener(v -> shareReport());
+        Button liveStartBtn = findViewById(R.id.liveStartBtn);
+        liveStartBtn.setOnClickListener(v -> startLiveProxy());
+        Button liveStopBtn = findViewById(R.id.liveStopBtn);
+        liveStopBtn.setOnClickListener(v -> runPy(() ->
+            Python.getInstance().getModule("cassetteagent")
+                .callAttr("stop_live_proxy").toString()));
+        Button liveStatusBtn = findViewById(R.id.liveStatusBtn);
+        liveStatusBtn.setOnClickListener(v -> runPy(() -> {
+            String conf = new File(getFilesDir(), "pyproxy-ca").getAbsolutePath();
+            Python.getInstance().getModule("cassetteagent")
+                .callAttr("live_proxy_ca", conf);
+            return Python.getInstance().getModule("cassetteagent")
+                .callAttr("live_proxy_status").toString()
+                + "\nCA cert: " + conf + "/ca.pem"
+                + "\n(Phase 1: point a browser/app proxy at 127.0.0.1:18081;"
+                + " VPN packet pump is the next step.)";
+        }));
         Button statsBtn = findViewById(R.id.statsBtn);
         statsBtn.setOnClickListener(v -> {
             if (currentPath == null) {
@@ -374,6 +391,29 @@ public class MainActivity extends AppCompatActivity {
                 rememberRecent(currentPath);
                 result = Python.getInstance().getModule("cassetteagent")
                     .callAttr("inspect_wal", currentPath, -1).toString();
+            } catch (Exception e) {
+                result = "ERROR: " + e.getMessage();
+            }
+            String r = result;
+            runOnUiThread(() -> showResult(r));
+        }).start();
+    }
+
+    private void startLiveProxy() {
+        new Thread(() -> {
+            String result;
+            try {
+                File wal = new File(getFilesDir(), "live.wal");
+                File conf = new File(getFilesDir(), "pyproxy-ca");
+                if (currentPath == null) {
+                    currentPath = wal.getAbsolutePath();
+                    currentName = wal.getName();
+                    rememberRecent(currentPath);
+                }
+                result = Python.getInstance().getModule("cassetteagent")
+                    .callAttr("start_live_proxy", currentPath,
+                        conf.getAbsolutePath(), "example.com", 18081)
+                    .toString();
             } catch (Exception e) {
                 result = "ERROR: " + e.getMessage();
             }
