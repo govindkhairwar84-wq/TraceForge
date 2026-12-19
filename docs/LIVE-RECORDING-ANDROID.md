@@ -36,7 +36,7 @@ whole design legal on stock Android (API 24+, our `minSdk`).
                               real network / upstream
                                         ▲
                                         │ decrypted HTTP(S) flows
-                              mitmproxy (embedded, Chaquopy)
+                              pyproxy (embedded, Chaquopy)
                               + cassetteagent.proxy recorder
                                         │
                                         ▼
@@ -70,22 +70,31 @@ Do **not** write a TCP stack from scratch in this project. Prefer
 reusing a maintained forwarder component (or PCAPdroid's approach:
 capture at TUN, hand each TCP flow's byte stream to a local proxy).
 
-### 3. Embedded mitmproxy + recorder (Python, Chaquopy)
+### 3. Embedded proxy + recorder (Python, Chaquopy) — DECIDED: pyproxy
 
-Verified 2026-12-19 on the Codespace:
+Verified 2026-12-19:
 
-- `pip install "mitmproxy>=10"` succeeds on Python 3.13.
-- `cassetteagent.proxy.CassetteAgentRecorder` imports and constructs
-  fine against the installed mitmproxy.
-- The recorder is duck-typed (flows are only accessed via attributes),
-  so it does not hard-depend on mitmproxy internals beyond the addon
-  hooks `request/responseheaders/response/error/load/done`.
+- **mitmproxy is not available in Chaquopy's package index** (404 for
+  both `mitmproxy` and `mitmproxy-rs`), so the mitmdump server path
+  cannot ship in the APK. (`pip install mitmproxy` works on desktop
+  Python 3.13 and the recorder constructs fine against it — that
+  only proves the desktop path, which already worked.)
+- **Pure-Python fallback verified**: `cassetteagent.pyproxy`
+  (stdlib + `cryptography`, which *is* in the Chaquopy index)
+  terminates CONNECT tunnels with per-host certs from its own CA,
+  forwards over verified TLS, and feeds duck-typed flows to
+  `CassetteAgentRecorder`. End-to-end test
+  (`tests/test_pyproxy.py`): a real HTTPS exchange through PyProxy
+  lands in a schema-v1 WAL. Recorded WALs are identical to the
+  mitmproxy path because the recorder is shared.
+- `cryptography` is an **optional** dependency (`embedded` extra):
+  core installs stay dependency-free; the Android build installs
+  it via Chaquopy's `pip { install "cryptography" }`.
 
-What Chaquopy still has to prove (Phase 0, see below): the
-*server* half — running mitmdump's asyncio proxy loop inside the
-app process, with TLS interception (mitmproxy CA generation +
-user-installed CA caveat: apps targeting API 24+ ignore user CAs for
-their own traffic unless they opt in with `networkSecurityConfig`).
+Remaining hexagon: the *server* half inside the APK process is now
+just a socket thread (no asyncio server needed). The user-CA caveat
+still applies: apps targeting API 24+ ignore user CAs unless they
+opt in with `networkSecurityConfig`.
 
 Environment for the embed (already supported by `proxy.load`):
 `CASSETTEAGENT_WAL`, `CASSETTEAGENT_ALLOWED_HOSTS`,
@@ -101,7 +110,7 @@ app-private storage (`filesDir`) first, with an explicit
 
 | Phase | Deliverable | Risk retired |
 |---|---|---|
-| 0 | Chaquopy spike: embedded mitmproxy serves one decrypted HTTPS request from inside the APK | "mitmproxy cannot run on Android at all" |
+| 0 | Chaquopy spike: embedded proxy serves one decrypted HTTPS request from inside the APK | **DONE (2026-12-19)** via `cassetteagent.pyproxy` — mitmproxy unavailable in Chaquopy index, pure-Python MITM verified E2E in `tests/test_pyproxy.py`; APK v0.6 ships Start/Stop proxy on 127.0.0.1:18081 |
 | 1 | Java `VpnService` + TUN packet pump forwarding TCP streams to the local proxy (allowlist: one test app) | TUN/protect() loop correctness |
 | 2 | Wire recorder → `.wal`; inspect the result with the existing app UI | end-to-end recording |
 | 3 | Per-app allowlist (`addAllowedApplication`), start/stop UX, foreground notification | usability |
