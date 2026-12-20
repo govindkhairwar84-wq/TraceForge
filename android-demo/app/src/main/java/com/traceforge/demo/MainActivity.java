@@ -34,7 +34,6 @@ public class MainActivity extends AppCompatActivity {
     private TextView statusTitle;
     private TextView statusSub;
     private View statusDot;
-    private Button statusActionBtn;
     private TextView recentName;
     private TextView recentMeta;
     private Button recentBtn;
@@ -70,7 +69,6 @@ public class MainActivity extends AppCompatActivity {
         statusTitle = findViewById(R.id.statusTitle);
         statusSub = findViewById(R.id.statusSub);
         statusDot = findViewById(R.id.statusDot);
-        statusActionBtn = findViewById(R.id.statusActionBtn);
         recentName = findViewById(R.id.recentName);
         recentMeta = findViewById(R.id.recentMeta);
         output.setMovementMethod(LinkMovementMethod.getInstance());
@@ -145,10 +143,6 @@ public class MainActivity extends AppCompatActivity {
         replayBtn.setOnClickListener(v -> replayCheck());
         exportWalBtn = findViewById(R.id.exportWalBtn);
         exportWalBtn.setOnClickListener(v -> exportWal());
-        statusActionBtn.setOnClickListener(v -> {
-            // Status pill mirrors the Live section buttons below.
-            startLiveProxy();
-        });
         refreshStatusCard(false);
         refreshRecentPreview();
         refreshToolButtons();
@@ -160,12 +154,10 @@ public class MainActivity extends AppCompatActivity {
             statusTitle.setText("Live proxy running");
             statusSub.setText("127.0.0.1:18081 · Recording to live.wal");
             statusDot.setBackgroundResource(R.drawable.tf_dot_running);
-            statusActionBtn.setText("Stop");
         } else {
             statusTitle.setText("Live proxy stopped");
             statusSub.setText("127.0.0.1:18081 · Not recording");
             statusDot.setBackgroundResource(R.drawable.tf_dot_stopped);
-            statusActionBtn.setText("Start proxy");
         }
     }
 
@@ -473,13 +465,20 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             String result;
             try {
+                // The proxy always writes to its own live.wal. Never reuse
+                // a picked/inspected file: that would corrupt the user's
+                // original and fail on read-only cache copies.
                 File wal = new File(getFilesDir(), "live.wal");
                 File conf = new File(getFilesDir(), "pyproxy-ca");
-                if (currentPath == null) {
-                    currentPath = wal.getAbsolutePath();
-                    currentName = wal.getName();
-                    rememberRecent(currentPath);
+                if (!wal.exists()) {
+                    boolean created = wal.createNewFile();
+                    if (!created && !wal.exists()) {
+                        throw new java.io.IOException("Could not create live.wal");
+                    }
                 }
+                currentPath = wal.getAbsolutePath();
+                currentName = wal.getName();
+                rememberRecent(currentPath);
                 result = Python.getInstance().getModule("cassetteagent")
                     .callAttr("start_live_proxy", currentPath,
                         conf.getAbsolutePath(), "example.com", 18081)
