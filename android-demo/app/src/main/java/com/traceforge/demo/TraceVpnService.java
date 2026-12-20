@@ -12,10 +12,11 @@ import android.os.ParcelFileDescriptor;
 import androidx.core.app.NotificationCompat;
 
 /**
- * Phase 1 skeleton: establishes the TUN interface and runs a packet
- * pump thread that drains the TUN fd. Full TCP stream reconstruction
- * + forwarding to the embedded pyproxy (127.0.0.1:18081) is the next
- * step — see docs/LIVE-RECORDING-ANDROID.md.
+ * Phase 1: establishes the TUN interface and forwards IPv4/TCP
+ * payloads via {@link PacketPump} to real destinations using
+ * protect()ed sockets. HTTP(S) interception through the embedded
+ * pyproxy (127.0.0.1:18081 CONNECT) hooks in at the flow layer —
+ * see docs/LIVE-RECORDING-ANDROID.md.
  */
 public class TraceVpnService extends VpnService {
     private static final String CHANNEL_ID = "traceforge_vpn";
@@ -23,6 +24,7 @@ public class TraceVpnService extends VpnService {
 
     private ParcelFileDescriptor tun;
     private Thread pumpThread;
+    private PacketPump pump;
     private volatile boolean running = false;
 
     @Override
@@ -72,26 +74,14 @@ public class TraceVpnService extends VpnService {
                 stopSelf();
                 return;
             }
-            // Phase 1 stub: drain the TUN fd so the system does not
-            // stall. Real IP parsing + TCP forwarding to the local
-            // pyproxy endpoint lands in the next step; packets are
-            // intentionally dropped for now (logged only).
-            byte[] buf = new byte[65535];
-            ParcelFileDescriptor.AutoCloseInputStream in =
-                new ParcelFileDescriptor.AutoCloseInputStream(tun);
-            while (running) {
-                int n = in.read(buf);
-                if (n < 0) {
-                    break;
-                }
-                // TODO(phase1): parse IP header, demultiplex TCP streams,
-                // forward via protect()ed sockets to 127.0.0.1:18081.
-            }
-            in.close();
+            pump = new PacketPump(this);
+            pump.run(tun.getFileDescriptor(),
+                new ParcelFileDescriptor.AutoCloseOutputStream(tun));
         } catch (Exception ignored) {
             // Tunnel errors are non-fatal to the app UI; stop cleanly.
         } finally {
             running = false;
+            if (pump != null) pump.stop();
             try {
                 if (tun != null) tun.close();
             } catch (Exception ignored) {
@@ -102,6 +92,7 @@ public class TraceVpnService extends VpnService {
     @Override
     public void onRevoke() {
         running = false;
+        if (pump != null) pump.stop();
         try {
             if (tun != null) tun.close();
         } catch (Exception ignored) {
@@ -112,6 +103,7 @@ public class TraceVpnService extends VpnService {
     @Override
     public void onDestroy() {
         running = false;
+        if (pump != null) pump.stop();
         try {
             if (tun != null) tun.close();
         } catch (Exception ignored) {
