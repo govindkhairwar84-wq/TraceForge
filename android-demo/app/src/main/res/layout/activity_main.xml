@@ -46,7 +46,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Inspect .wal files offline · v0.10"
+                android:text="Inspect .wal files offline · v0.11"
                 android:textColor="#C8E6C9"
                 android:textSize="13sp" />
 
@@ -291,7 +291,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:layout_weight="1"
-                    android:text="Replay-check"
+                    android:maxLines="1"
+                    android:text="Replay"
                     android:textSize="14sp" />
 
             </LinearLayout>
