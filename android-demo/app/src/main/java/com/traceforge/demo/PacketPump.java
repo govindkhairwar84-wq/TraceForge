@@ -398,9 +398,11 @@ public class PacketPump {
     private void udpReplyLoop(String key, DatagramSocket ds,
                               InetAddress srcIp, int srcPort,
                               InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
-        byte[] buf = new byte[65535];
         while (running && !ds.isClosed()) {
             try {
+                // Fresh buffer per datagram: reusing one shared array
+                // corrupts replies when queries arrive quickly.
+                byte[] buf = new byte[65535];
                 DatagramPacket reply = new DatagramPacket(buf, buf.length);
                 ds.receive(reply);
                 byte[] packet = buildUdpPacket(srcIp, srcPort, dstIp, dstPort,
@@ -418,8 +420,8 @@ public class PacketPump {
         try { ds.close(); } catch (Exception ignored) {}
     }
 
-    private byte[] buildUdpPacket(InetAddress srcIp, int srcPort,
-                                  InetAddress dstIp, int dstPort,
+    private byte[] buildUdpPacket(InetAddress clientIp, int clientPort,
+                                  InetAddress serverIp, int serverPort,
                                   byte[] data, int off, int len) {
         int udpLen = 8 + len;
         int totalLen = 20 + udpLen;
@@ -429,18 +431,19 @@ public class PacketPump {
         pkt[3] = (byte) totalLen;
         pkt[8] = 64;
         pkt[9] = 17; // UDP
-        byte[] src = srcIp.getAddress();
-        byte[] dst = dstIp.getAddress();
+        // Reply goes server -> client (mirror of the query), like TCP.
+        byte[] src = serverIp.getAddress();
+        byte[] dst = clientIp.getAddress();
         System.arraycopy(src, 0, pkt, 12, 4);
         System.arraycopy(dst, 0, pkt, 16, 4);
         int ipChk = checksum(pkt, 0, 20);
         pkt[10] = (byte) (ipChk >> 8);
         pkt[11] = (byte) ipChk;
         int u = 20;
-        pkt[u] = (byte) (dstPort >> 8);
-        pkt[u + 1] = (byte) dstPort;
-        pkt[u + 2] = (byte) (srcPort >> 8);
-        pkt[u + 3] = (byte) srcPort;
+        pkt[u] = (byte) (serverPort >> 8);
+        pkt[u + 1] = (byte) serverPort;
+        pkt[u + 2] = (byte) (clientPort >> 8);
+        pkt[u + 3] = (byte) clientPort;
         pkt[u + 4] = (byte) (udpLen >> 8);
         pkt[u + 5] = (byte) udpLen;
         System.arraycopy(data, off, pkt, u + 8, len);
