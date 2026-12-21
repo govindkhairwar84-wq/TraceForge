@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.net.VpnService;
+import android.util.Log;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import androidx.core.app.NotificationCompat;
@@ -55,10 +56,20 @@ public class TraceVpnService extends VpnService {
             .setContentIntent(pi)
             .setOngoing(true)
             .build();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
-        } else {
-            startForeground(NOTIFICATION_ID, n);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
+            } else {
+                startForeground(NOTIFICATION_ID, n);
+            }
+        } catch (Exception e) {
+            // Never let a notification-type mismatch kill the service.
+            Log.w("TraceVpnService", "startForeground failed, retrying plain", e);
+            try {
+                startForeground(NOTIFICATION_ID, n);
+            } catch (Exception e2) {
+                Log.e("TraceVpnService", "startForeground retry failed", e2);
+            }
         }
     }
 

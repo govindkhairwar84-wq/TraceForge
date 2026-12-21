@@ -506,6 +506,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void toggleVpn() {
+        // Android 13+ needs POST_NOTIFICATIONS before a foreground
+        // service notification is shown; ask first, then proxy + VPN.
+        if (android.os.Build.VERSION.SDK_INT >= 33
+            && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 0x5651);
+        }
         // Start the live proxy FIRST so recordings land in live.wal from
         // the moment the VPN comes up, then ask system VPN permission.
         startLiveProxy();
