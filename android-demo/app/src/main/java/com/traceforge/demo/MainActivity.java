@@ -506,9 +506,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void toggleVpn() {
+        // Start the live proxy FIRST so recordings land in live.wal from
+        // the moment the VPN comes up, then ask system VPN permission.
+        startLiveProxy();
         Intent prepare = VpnService.prepare(this);
         if (prepare != null) {
-            // System consent dialog; service starts in onActivityResult.
+            // System consent dialog; do NOT start the foreground service
+            // yet — starting it while the dialog is showing crashes the
+            // app to the launcher on some OEM builds. Service starts in
+            // onActivityResult after the user taps Allow.
             startActivityForResult(prepare, 0x5650);
             Toast.makeText(this, "Allow VPN connection to start TraceForge capture",
                 Toast.LENGTH_LONG).show();
@@ -522,6 +528,9 @@ public class MainActivity extends AppCompatActivity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == 0x5650 && resultCode == RESULT_OK) {
             startVpnService();
+        } else if (requestCode == 0x5650) {
+            showResult("VPN permission denied — proxy stays up, "
+                + "but no traffic is captured until VPN is allowed.");
         }
     }
 
