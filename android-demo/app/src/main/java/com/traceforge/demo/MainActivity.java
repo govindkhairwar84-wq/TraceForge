@@ -544,14 +544,16 @@ public class MainActivity extends AppCompatActivity {
 
     private void startVpnService() {
         Intent i = new Intent(this, TraceVpnService.class);
+        // Same allowlist the recorder uses, so pump and recorder agree.
+        i.putExtra("allowed_hosts", "example.com");
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             startForegroundService(i);
         } else {
             startService(i);
         }
-        showResult("VPN started (Phase 1: TUN pump draining; "
-            + "TCP forwarding to 127.0.0.1:18081 is next). "
-            + "Start the live proxy below to record.");
+        showResult("VPN started. HTTPS to example.com is recorded via "
+            + "127.0.0.1:18081; DNS and other traffic go direct. "
+            + "Open a site in the browser, then inspect live.wal.");
     }
 
     private void showResult(String text) {

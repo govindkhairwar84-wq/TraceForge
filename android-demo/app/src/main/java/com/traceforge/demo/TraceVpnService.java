@@ -33,7 +33,9 @@ public class TraceVpnService extends VpnService {
         startForegroundWithNotification();
         if (!running) {
             running = true;
-            pumpThread = new Thread(this::runPump, "tf-vpn-pump");
+            final String hostsExtra = intent != null
+                ? intent.getStringExtra("allowed_hosts") : null;
+            pumpThread = new Thread(() -> runPump(hostsExtra), "tf-vpn-pump");
             pumpThread.start();
         }
         return START_STICKY;
@@ -73,7 +75,7 @@ public class TraceVpnService extends VpnService {
         }
     }
 
-    private void runPump() {
+    private void runPump(String allowedHostsCsv) {
         try {
             tun = new Builder()
                 .addAddress("10.8.0.2", 24)
@@ -85,7 +87,14 @@ public class TraceVpnService extends VpnService {
                 stopSelf();
                 return;
             }
-            pump = new PacketPump(this);
+            java.util.Set<String> hosts = new java.util.HashSet<>();
+            if (allowedHostsCsv != null) {
+                for (String h : allowedHostsCsv.split(",")) {
+                    String t = h.trim();
+                    if (!t.isEmpty()) hosts.add(t);
+                }
+            }
+            pump = new PacketPump(this, true, hosts);
             pump.run(tun.getFileDescriptor(),
                 new ParcelFileDescriptor.AutoCloseOutputStream(tun));
         } catch (Exception ignored) {

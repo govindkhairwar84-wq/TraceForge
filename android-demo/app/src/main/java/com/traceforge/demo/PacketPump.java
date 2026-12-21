@@ -10,31 +10,41 @@ import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.io.BufferedInputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Minimal IPv4/TCP stream forwarder for the TUN interface.
+ * Minimal IPv4 stream forwarder for the TUN interface.
  *
- * Scope (Phase 1, deliberately small): IPv4 + TCP only. UDP/QUIC,
- * IPv6, and IP fragmentation are out of scope and dropped.
- * Each 4-tuple flow gets one protected socket; payload bytes are
+ * Scope (Phase 1, deliberately small): IPv4 TCP + DNS/UDP only.
+ * Other UDP (QUIC/HTTP3), IPv6, and IP fragmentation are dropped.
+ * Each TCP 4-tuple flow gets one protected socket; payload bytes are
  * relayed both ways. Replies are written back into the TUN with a
- * hand-built IPv4/TCP header (checksum computed here). This is a
- * stream forwarder, not a general TCP stack: it assumes in-order
- * delivery from Android's TUN (the kernel side handles
+ * hand-built IPv4/TCP or IPv4/UDP header (checksums computed here).
+ * This is a stream forwarder, not a general TCP stack: it assumes
+ * in-order delivery from Android's TUN (the kernel side handles
  * retransmission to the app).
  *
  * HTTPS/HTTP interception (Phase 1 Part 2): flows to port 80/443
- * are routed through the embedded pyproxy via an HTTP CONNECT
- * handshake (CONNECT host:port, then raw TLS/plain bytes relayed).
- * Other ports go direct. If the proxy is down, HTTPS flows fail
- * closed (dropped) rather than leaking around the recorder.
+ * for allowlisted hosts are routed through the embedded pyproxy via
+ * an HTTP CONNECT handshake — the proxy reply is awaited BEFORE any
+ * payload byte is forwarded — then raw TLS/plain bytes are relayed.
+ * All other traffic (including DNS) goes direct via protect()ed
+ * sockets so the device stays online. If the proxy is down,
+ * allowlisted HTTPS flows fail closed rather than leaking around
+ * the recorder unrecorded.
  */
 public class PacketPump {
     private static final int MAX_PACKET = 65535;
@@ -43,27 +53,53 @@ public class PacketPump {
 
     private final VpnService vpn;
     private final boolean interceptHttp;
+    private final Set<String> allowedHosts;
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "tf-flow");
         t.setDaemon(true);
         return t;
     });
     private final Map<String, Flow> flows = new ConcurrentHashMap<>();
+    private final Map<String, DatagramSocket> udpSockets = new ConcurrentHashMap<>();
     private volatile boolean running = false;
     private volatile long forwardedBytes = 0;
     private volatile int droppedPackets = 0;
 
     public PacketPump(VpnService vpn) {
-        this(vpn, true);
+        this(vpn, true, null);
     }
 
     public PacketPump(VpnService vpn, boolean interceptHttp) {
-        this.vpn = vpn;
-        this.interceptHttp = interceptHttp;
+        this(vpn, interceptHttp, null);
     }
 
-    private boolean shouldIntercept(int dstPort) {
-        return interceptHttp && (dstPort == 80 || dstPort == 443);
+    public PacketPump(VpnService vpn, boolean interceptHttp, Set<String> allowedHosts) {
+        this.vpn = vpn;
+        this.interceptHttp = interceptHttp;
+        this.allowedHosts = allowedHosts == null
+            ? Collections.<String>emptySet()
+            : new HashSet<>(allowedHosts);
+    }
+
+    /** Hosts whose HTTP(S) traffic is recorded; empty = record nothing. */
+    public Set<String> allowedHosts() {
+        return Collections.unmodifiableSet(allowedHosts);
+    }
+
+    private boolean hostAllowed(InetAddress dstIp) {
+        if (allowedHosts.isEmpty()) return false;
+        String host = dstIp.getHostAddress();
+        for (String pat : allowedHosts) {
+            String p = pat.trim().toLowerCase();
+            if (p.equals("*")) return true;
+            if (host.equalsIgnoreCase(p)) return true;
+        }
+        return false;
+    }
+
+    private boolean shouldIntercept(InetAddress dstIp, int dstPort) {
+        return interceptHttp && (dstPort == 80 || dstPort == 443)
+            && hostAllowed(dstIp);
     }
 
     public boolean isRunning() { return running; }
@@ -77,6 +113,10 @@ public class PacketPump {
             f.closeQuietly();
         }
         flows.clear();
+        for (DatagramSocket s : udpSockets.values()) {
+            try { s.close(); } catch (Exception ignored) {}
+        }
+        udpSockets.clear();
         pool.shutdownNow();
     }
 
@@ -89,6 +129,8 @@ public class PacketPump {
         final Socket sock;
         final OutputStream toNet;
         int clientSeq;      // next expected seq is tracked loosely
+        final List<byte[]> pending = new ArrayList<>(); // bytes held until CONNECT 200
+        boolean ready = true; // false while a proxied CONNECT is in flight
         Thread reader;
 
         Flow(String key, InetAddress srcIp, int srcPort,
@@ -135,12 +177,30 @@ public class PacketPump {
             int totalLen = ((pkt[2] & 0xFF) << 8) | (pkt[3] & 0xFF);
             if (totalLen < ihl || totalLen > len) totalLen = len;
             int protocol = pkt[9] & 0xFF;
-            if (protocol != 6) { droppedPackets++; return; } // TCP only
 
             InetAddress srcIp = Inet4Address.getByAddress(
                 new byte[]{pkt[12], pkt[13], pkt[14], pkt[15]});
             InetAddress dstIp = Inet4Address.getByAddress(
                 new byte[]{pkt[16], pkt[17], pkt[18], pkt[19]});
+
+            if (protocol == 17) { // UDP: DNS (53) goes direct, rest dropped
+                if (len >= ihl + 8) {
+                    int sPort = ((pkt[ihl] & 0xFF) << 8) | (pkt[ihl + 1] & 0xFF);
+                    int dPort = ((pkt[ihl + 2] & 0xFF) << 8) | (pkt[ihl + 3] & 0xFF);
+                    if (dPort == 53) {
+                        int udpLen = ((pkt[ihl + 4] & 0xFF) << 8) | (pkt[ihl + 5] & 0xFF);
+                        int plen = udpLen - 8;
+                        int poff = ihl + 8;
+                        if (plen > 0 && poff + plen <= len) {
+                            forwardUdp(pkt, poff, plen, srcIp, sPort, dstIp, dPort, tunOut);
+                        }
+                        return;
+                    }
+                }
+                droppedPackets++;
+                return;
+            }
+            if (protocol != 6) { droppedPackets++; return; } // TCP only (rest)
 
             int tcpOff = ihl;
             int srcPort = ((pkt[tcpOff] & 0xFF) << 8) | (pkt[tcpOff + 1] & 0xFF);
@@ -175,11 +235,20 @@ public class PacketPump {
             flow.clientSeq = seq;
 
             if (payloadLen > 0) {
+                byte[] copy = new byte[payloadLen];
+                System.arraycopy(pkt, payloadOff, copy, 0, payloadLen);
                 synchronized (flow) {
-                    flow.toNet.write(pkt, payloadOff, payloadLen);
-                    flow.toNet.flush();
+                    if (!flow.ready) {
+                        // CONNECT handshake still in flight: buffer, do not
+                        // write TLS/plain bytes to the proxy yet (that
+                        // would corrupt the handshake and lose the bytes).
+                        flow.pending.add(copy);
+                    } else {
+                        flow.toNet.write(copy);
+                        flow.toNet.flush();
+                        forwardedBytes += copy.length;
+                    }
                 }
-                forwardedBytes += payloadLen;
             }
             if (fin) {
                 try { flow.sock.shutdownOutput(); } catch (Exception ignored) {}
@@ -191,7 +260,7 @@ public class PacketPump {
 
     private Flow openFlow(String key, InetAddress srcIp, int srcPort,
                           InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
-        if (shouldIntercept(dstPort)) {
+        if (shouldIntercept(dstIp, dstPort)) {
             return openProxiedFlow(key, srcIp, srcPort, dstIp, dstPort, tunOut);
         }
         Socket sock = new Socket();
@@ -216,51 +285,190 @@ public class PacketPump {
 
     /**
      * Route one flow through the embedded pyproxy: protected socket to
-     * 127.0.0.1:18081, send `CONNECT host:port`, expect 200, then relay
-     * raw bytes (TLS for 443, plain HTTP for 80) both ways. The
-     * recorder therefore sees decrypted HTTP(S) exactly like the
+     * 127.0.0.1:18081, send `CONNECT host:port`, await 200 BEFORE any
+     * payload byte is forwarded, then relay raw bytes (TLS for 443,
+     * plain HTTP for 80) both ways. The handshake runs on a worker
+     * thread so the TUN read loop never blocks; payload arriving
+     * meanwhile is buffered on the Flow and flushed once ready.
+     * The recorder therefore sees decrypted HTTP(S) exactly like the
      * desktop mitmproxy path. Fails closed if the proxy is down.
      */
     private Flow openProxiedFlow(String key, InetAddress srcIp, int srcPort,
                                  InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
         Socket sock = new Socket();
+        final Flow flow;
         try {
             if (!vpn.protect(sock)) {
                 sock.close();
                 return null;
             }
-            sock.connect(new InetSocketAddress(PROXY_HOST, PROXY_PORT), 5000);
-            sock.setTcpNoDelay(true);
-            String host = dstIp.getHostAddress();
-            String req = "CONNECT " + host + ":" + dstPort + " HTTP/1.1\r\n"
-                + "Host: " + host + ":" + dstPort + "\r\n\r\n";
-            OutputStream out = sock.getOutputStream();
-            out.write(req.getBytes(StandardCharsets.US_ASCII));
-            out.flush();
-            // Read the CONNECT response line (must be 200).
-            InputStream in = new BufferedInputStream(sock.getInputStream());
-            String statusLine = readLine(in);
-            if (statusLine == null || !statusLine.contains(" 200")) {
-                sock.close();
-                droppedPackets++;
-                return null;
-            }
-            // Drain remaining response headers up to the blank line.
-            String line;
-            while ((line = readLine(in)) != null && !line.isEmpty()) {
-                // discard
-            }
-            Flow flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
-            flows.put(key, flow);
-            flow.reader = new Thread(() -> readerLoop(flow, tunOut, in), "tf-reader-proxy");
-            flow.reader.setDaemon(true);
-            flow.reader.start();
-            return flow;
+            flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
         } catch (IOException e) {
             try { sock.close(); } catch (Exception ignored) {}
             droppedPackets++;
             return null;
         }
+        synchronized (flow) {
+            flow.ready = false;
+        }
+        flows.put(key, flow);
+        pool.execute(() -> {
+            boolean ok = false;
+            try {
+                sock.connect(new InetSocketAddress(PROXY_HOST, PROXY_PORT), 5000);
+                sock.setTcpNoDelay(true);
+                String host = dstIp.getHostAddress();
+                String req = "CONNECT " + host + ":" + dstPort + " HTTP/1.1\r\n"
+                    + "Host: " + host + ":" + dstPort + "\r\n\r\n";
+                OutputStream out = sock.getOutputStream();
+                out.write(req.getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                InputStream in = new BufferedInputStream(sock.getInputStream());
+                String statusLine = readLine(in);
+                if (statusLine == null || !statusLine.contains(" 200")) {
+                    throw new IOException("CONNECT rejected: " + statusLine);
+                }
+                String line;
+                while ((line = readLine(in)) != null && !line.isEmpty()) {
+                    // discard remaining response headers
+                }
+                synchronized (flow) {
+                    for (byte[] chunk : flow.pending) {
+                        flow.toNet.write(chunk);
+                        forwardedBytes += chunk.length;
+                    }
+                    flow.pending.clear();
+                    flow.toNet.flush();
+                    flow.ready = true;
+                }
+                ok = true;
+                flow.reader = new Thread(() -> readerLoop(flow, tunOut, in), "tf-reader-proxy");
+                flow.reader.setDaemon(true);
+                flow.reader.start();
+            } catch (Exception e) {
+                droppedPackets++;
+            } finally {
+                if (!ok) {
+                    flows.remove(key, flow);
+                    flow.closeQuietly();
+                }
+            }
+        });
+        return flow;
+    }
+
+    // -- UDP (DNS) direct forwarding ------------------------------------- #
+
+    private void forwardUdp(byte[] pkt, int off, int len,
+                            InetAddress srcIp, int srcPort,
+                            InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
+        String key = srcIp.getHostAddress() + ":" + srcPort
+            + "->" + dstIp.getHostAddress() + ":" + dstPort + "/udp";
+        DatagramSocket ds = udpSockets.get(key);
+        if (ds == null) {
+            try {
+                ds = new DatagramSocket();
+                if (!vpn.protect(ds)) {
+                    ds.close();
+                    droppedPackets++;
+                    return;
+                }
+                ds.connect(dstIp, dstPort);
+                ds.setSoTimeout(30000);
+                udpSockets.put(key, ds);
+                final DatagramSocket sockRef = ds;
+                Thread t = new Thread(() -> udpReplyLoop(key, sockRef, srcIp, srcPort, dstIp, dstPort, tunOut), "tf-udp-reply");
+                t.setDaemon(true);
+                t.start();
+            } catch (IOException e) {
+                droppedPackets++;
+                return;
+            }
+        }
+        try {
+            byte[] copy = new byte[len];
+            System.arraycopy(pkt, off, copy, 0, len);
+            ds.send(new DatagramPacket(copy, len, dstIp, dstPort));
+            forwardedBytes += len;
+        } catch (IOException e) {
+            droppedPackets++;
+        }
+    }
+
+    private void udpReplyLoop(String key, DatagramSocket ds,
+                              InetAddress srcIp, int srcPort,
+                              InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
+        byte[] buf = new byte[65535];
+        while (running && !ds.isClosed()) {
+            try {
+                DatagramPacket reply = new DatagramPacket(buf, buf.length);
+                ds.receive(reply);
+                byte[] packet = buildUdpPacket(srcIp, srcPort, dstIp, dstPort,
+                    reply.getData(), reply.getOffset(), reply.getLength());
+                synchronized (tunOut) {
+                    tunOut.write(packet);
+                    tunOut.flush();
+                }
+                forwardedBytes += reply.getLength();
+            } catch (IOException e) {
+                break;
+            }
+        }
+        udpSockets.remove(key, ds);
+        try { ds.close(); } catch (Exception ignored) {}
+    }
+
+    private byte[] buildUdpPacket(InetAddress srcIp, int srcPort,
+                                  InetAddress dstIp, int dstPort,
+                                  byte[] data, int off, int len) {
+        int udpLen = 8 + len;
+        int totalLen = 20 + udpLen;
+        byte[] pkt = new byte[totalLen];
+        pkt[0] = 0x45;
+        pkt[2] = (byte) (totalLen >> 8);
+        pkt[3] = (byte) totalLen;
+        pkt[8] = 64;
+        pkt[9] = 17; // UDP
+        byte[] src = srcIp.getAddress();
+        byte[] dst = dstIp.getAddress();
+        System.arraycopy(src, 0, pkt, 12, 4);
+        System.arraycopy(dst, 0, pkt, 16, 4);
+        int ipChk = checksum(pkt, 0, 20);
+        pkt[10] = (byte) (ipChk >> 8);
+        pkt[11] = (byte) ipChk;
+        int u = 20;
+        pkt[u] = (byte) (dstPort >> 8);
+        pkt[u + 1] = (byte) dstPort;
+        pkt[u + 2] = (byte) (srcPort >> 8);
+        pkt[u + 3] = (byte) srcPort;
+        pkt[u + 4] = (byte) (udpLen >> 8);
+        pkt[u + 5] = (byte) udpLen;
+        System.arraycopy(data, off, pkt, u + 8, len);
+        int udpChk = udpChecksum(src, dst, pkt, u, udpLen);
+        pkt[u + 6] = (byte) (udpChk >> 8);
+        pkt[u + 7] = (byte) udpChk;
+        return pkt;
+    }
+
+    private static int udpChecksum(byte[] src, byte[] dst, byte[] pkt, int off, int len) {
+        long sum = 0;
+        sum += ((src[0] & 0xFF) << 8) | (src[1] & 0xFF);
+        sum += ((src[2] & 0xFF) << 8) | (src[3] & 0xFF);
+        sum += ((dst[0] & 0xFF) << 8) | (dst[1] & 0xFF);
+        sum += ((dst[2] & 0xFF) << 8) | (dst[3] & 0xFF);
+        sum += 17;
+        sum += len;
+        for (int i = 0; i + 1 < len; i += 2) {
+            sum += ((pkt[off + i] & 0xFF) << 8) | (pkt[off + i + 1] & 0xFF);
+        }
+        if ((len & 1) == 1) {
+            sum += (pkt[off + len - 1] & 0xFF) << 8;
+        }
+        while ((sum >> 16) != 0) {
+            sum = (sum & 0xFFFF) + (sum >> 16);
+        }
+        int chk = (int) (~sum & 0xFFFF);
+        return chk == 0 ? 0xFFFF : chk;
     }
 
     private static String readLine(InputStream in) throws IOException {
