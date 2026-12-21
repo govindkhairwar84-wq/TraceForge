@@ -12,6 +12,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.io.BufferedInputStream;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -22,17 +23,26 @@ import java.util.concurrent.Executors;
  *
  * Scope (Phase 1, deliberately small): IPv4 + TCP only. UDP/QUIC,
  * IPv6, and IP fragmentation are out of scope and dropped.
- * Each 4-tuple flow gets one protected socket to the real
- * destination; payload bytes are relayed both ways. Replies are
- * written back into the TUN with a hand-built IPv4/TCP header
- * (checksum computed here). This is a stream forwarder, not a
- * general TCP stack: it assumes in-order delivery from Android's
- * TUN (the kernel side handles retransmission to the app).
+ * Each 4-tuple flow gets one protected socket; payload bytes are
+ * relayed both ways. Replies are written back into the TUN with a
+ * hand-built IPv4/TCP header (checksum computed here). This is a
+ * stream forwarder, not a general TCP stack: it assumes in-order
+ * delivery from Android's TUN (the kernel side handles
+ * retransmission to the app).
+ *
+ * HTTPS/HTTP interception (Phase 1 Part 2): flows to port 80/443
+ * are routed through the embedded pyproxy via an HTTP CONNECT
+ * handshake (CONNECT host:port, then raw TLS/plain bytes relayed).
+ * Other ports go direct. If the proxy is down, HTTPS flows fail
+ * closed (dropped) rather than leaking around the recorder.
  */
 public class PacketPump {
     private static final int MAX_PACKET = 65535;
+    private static final String PROXY_HOST = "127.0.0.1";
+    private static final int PROXY_PORT = 18081;
 
     private final VpnService vpn;
+    private final boolean interceptHttp;
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "tf-flow");
         t.setDaemon(true);
@@ -44,7 +54,16 @@ public class PacketPump {
     private volatile int droppedPackets = 0;
 
     public PacketPump(VpnService vpn) {
+        this(vpn, true);
+    }
+
+    public PacketPump(VpnService vpn, boolean interceptHttp) {
         this.vpn = vpn;
+        this.interceptHttp = interceptHttp;
+    }
+
+    private boolean shouldIntercept(int dstPort) {
+        return interceptHttp && (dstPort == 80 || dstPort == 443);
     }
 
     public boolean isRunning() { return running; }
@@ -172,6 +191,9 @@ public class PacketPump {
 
     private Flow openFlow(String key, InetAddress srcIp, int srcPort,
                           InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
+        if (shouldIntercept(dstPort)) {
+            return openProxiedFlow(key, srcIp, srcPort, dstIp, dstPort, tunOut);
+        }
         Socket sock = new Socket();
         try {
             if (!vpn.protect(sock)) {
@@ -192,11 +214,81 @@ public class PacketPump {
         }
     }
 
+    /**
+     * Route one flow through the embedded pyproxy: protected socket to
+     * 127.0.0.1:18081, send `CONNECT host:port`, expect 200, then relay
+     * raw bytes (TLS for 443, plain HTTP for 80) both ways. The
+     * recorder therefore sees decrypted HTTP(S) exactly like the
+     * desktop mitmproxy path. Fails closed if the proxy is down.
+     */
+    private Flow openProxiedFlow(String key, InetAddress srcIp, int srcPort,
+                                 InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
+        Socket sock = new Socket();
+        try {
+            if (!vpn.protect(sock)) {
+                sock.close();
+                return null;
+            }
+            sock.connect(new InetSocketAddress(PROXY_HOST, PROXY_PORT), 5000);
+            sock.setTcpNoDelay(true);
+            String host = dstIp.getHostAddress();
+            String req = "CONNECT " + host + ":" + dstPort + " HTTP/1.1\r\n"
+                + "Host: " + host + ":" + dstPort + "\r\n\r\n";
+            OutputStream out = sock.getOutputStream();
+            out.write(req.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            // Read the CONNECT response line (must be 200).
+            InputStream in = new BufferedInputStream(sock.getInputStream());
+            String statusLine = readLine(in);
+            if (statusLine == null || !statusLine.contains(" 200")) {
+                sock.close();
+                droppedPackets++;
+                return null;
+            }
+            // Drain remaining response headers up to the blank line.
+            String line;
+            while ((line = readLine(in)) != null && !line.isEmpty()) {
+                // discard
+            }
+            Flow flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
+            flows.put(key, flow);
+            flow.reader = new Thread(() -> readerLoop(flow, tunOut, in), "tf-reader-proxy");
+            flow.reader.setDaemon(true);
+            flow.reader.start();
+            return flow;
+        } catch (IOException e) {
+            try { sock.close(); } catch (Exception ignored) {}
+            droppedPackets++;
+            return null;
+        }
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        int c;
+        boolean any = false;
+        while ((c = in.read()) != -1) {
+            any = true;
+            if (c == '\n') break;
+            if (c != '\r') sb.append((char) c);
+            if (sb.length() > 8192) break;
+        }
+        return any ? sb.toString() : null;
+    }
+
     private void readerLoop(Flow flow, FileOutputStream tunOut) {
+        try {
+            readerLoop(flow, tunOut, flow.sock.getInputStream());
+        } catch (IOException ignored) {
+            flows.remove(flow.key, flow);
+            flow.closeQuietly();
+        }
+    }
+
+    private void readerLoop(Flow flow, FileOutputStream tunOut, InputStream in) {
         byte[] buf = new byte[16384];
         int serverSeq = 1000;
         try {
-            InputStream in = flow.sock.getInputStream();
             int n;
             while ((n = in.read(buf)) > 0) {
                 byte[] packet = buildTcpPacket(flow, serverSeq, flow.clientSeq, buf, 0, n);
