@@ -183,7 +183,7 @@ public class PacketPump {
             InetAddress dstIp = Inet4Address.getByAddress(
                 new byte[]{pkt[16], pkt[17], pkt[18], pkt[19]});
 
-            if (protocol == 17) { // UDP: DNS (53) goes direct, rest dropped
+            if (protocol == 17) { // UDP: DNS goes to 8.8.8.8 direct, rest dropped
                 if (len >= ihl + 8) {
                     int sPort = ((pkt[ihl] & 0xFF) << 8) | (pkt[ihl + 1] & 0xFF);
                     int dPort = ((pkt[ihl + 2] & 0xFF) << 8) | (pkt[ihl + 3] & 0xFF);
@@ -192,7 +192,14 @@ public class PacketPump {
                         int plen = udpLen - 8;
                         int poff = ihl + 8;
                         if (plen > 0 && poff + plen <= len) {
-                            forwardUdp(pkt, poff, plen, srcIp, sPort, dstIp, dPort, tunOut);
+                            InetAddress dnsServer;
+                            try {
+                                dnsServer = Inet4Address.getByAddress(
+                                    new byte[]{8, 8, 8, 8});
+                            } catch (Exception e) {
+                                dnsServer = dstIp;
+                            }
+                            forwardUdp(pkt, poff, plen, srcIp, sPort, dnsServer, 53, tunOut);
                         }
                         return;
                     }
@@ -230,7 +237,19 @@ public class PacketPump {
             if (flow == null) {
                 if (!syn && payloadLen == 0) { droppedPackets++; return; }
                 flow = openFlow(key, srcIp, srcPort, dstIp, dstPort, tunOut);
-                if (flow == null) { droppedPackets++; return; }
+                if (flow == null) {
+                    // Upstream unavailable: answer RST so the app fails
+                    // fast instead of hanging with no internet.
+                    sendRst(srcIp, srcPort, dstIp, dstPort, seq, tunOut);
+                    droppedPackets++;
+                    return;
+                }
+                // SYN received: reply SYN-ACK so the client OS completes
+                // its handshake and starts sending payload. Without this
+                // the app retransmits forever (looks like no internet).
+                if (syn) {
+                    sendSynAck(flow, seq, tunOut);
+                }
             }
             flow.clientSeq = seq;
 
@@ -525,8 +544,38 @@ public class PacketPump {
             | ((b[off + 2] & 0xFF) << 8) | (b[off + 3] & 0xFF);
     }
 
+    /** SYN-ACK for a fresh flow: seq = serverIsn, ack = clientSeq + 1. */
+    private void sendSynAck(Flow flow, int clientSynSeq, FileOutputStream tunOut) {
+        try {
+            byte[] pkt = buildTcpPacket(flow, 1000, clientSynSeq + 1, new byte[0], 0, 0, 0x12);
+            synchronized (tunOut) {
+                tunOut.write(pkt);
+                tunOut.flush();
+            }
+        } catch (IOException ignored) {}
+    }
+
+    /** RST for a flow whose upstream could not be opened. */
+    private void sendRst(InetAddress clientIp, int clientPort,
+                         InetAddress serverIp, int serverPort,
+                         int clientSeq, FileOutputStream tunOut) {
+        try {
+            Flow tmp = new Flow("rst", clientIp, clientPort, serverIp, serverPort, new Socket());
+            byte[] pkt = buildTcpPacket(tmp, 0, clientSeq + 1, new byte[0], 0, 0, 0x14);
+            synchronized (tunOut) {
+                tunOut.write(pkt);
+                tunOut.flush();
+            }
+        } catch (Exception ignored) {}
+    }
+
     private byte[] buildTcpPacket(Flow flow, int seq, int ack,
                                   byte[] data, int off, int len) {
+        return buildTcpPacket(flow, seq, ack, data, off, len, 0x18);
+    }
+
+    private byte[] buildTcpPacket(Flow flow, int seq, int ack,
+                                  byte[] data, int off, int len, int tcpFlags) {
         int tcpLen = 20 + len;
         int totalLen = 20 + tcpLen;
         byte[] pkt = new byte[totalLen];
@@ -558,7 +607,7 @@ public class PacketPump {
         pkt[t + 10] = (byte) (ack >>> 8);
         pkt[t + 11] = (byte) ack;
         pkt[t + 12] = 0x50;       // data offset = 5 words
-        pkt[t + 13] = 0x18;       // PSH + ACK
+        pkt[t + 13] = (byte) tcpFlags; // PSH+ACK data, SYN+ACK (0x12), RST+ACK (0x14)
         pkt[t + 14] = (byte) 0x40; // window 16384
         pkt[t + 15] = 0;
         System.arraycopy(data, off, pkt, t + 20, len);

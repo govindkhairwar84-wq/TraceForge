@@ -43,6 +43,8 @@ public class MainActivity extends AppCompatActivity {
     private Button exportBtn;
     private Button shareBtn;
     private Button exportWalBtn;
+    private Button vpnBtn;
+    private boolean vpnOn = false;
     private String currentPath;
     private String currentName;
     private String lastReportPath;
@@ -113,8 +115,9 @@ public class MainActivity extends AppCompatActivity {
         searchBtn.setOnClickListener(v -> searchWal());
         shareBtn = findViewById(R.id.shareBtn);
         shareBtn.setOnClickListener(v -> shareReport());
-        Button vpnBtn = findViewById(R.id.vpnBtn);
+        vpnBtn = findViewById(R.id.vpnBtn);
         vpnBtn.setOnClickListener(v -> toggleVpn());
+        refreshVpnButton();
         Button liveStartBtn = findViewById(R.id.liveStartBtn);
         liveStartBtn.setOnClickListener(v -> startLiveProxy());
         Button liveStopBtn = findViewById(R.id.liveStopBtn);
@@ -505,7 +508,16 @@ public class MainActivity extends AppCompatActivity {
         refreshStatusCard(false);
     }
 
+    private void refreshVpnButton() {
+        if (vpnBtn == null) return;
+        vpnBtn.setText(vpnOn ? "Stop VPN capture" : "Start VPN capture (Phase 1 skeleton)");
+    }
+
     private void toggleVpn() {
+        if (vpnOn) {
+            stopVpnService();
+            return;
+        }
         // Android 13+ needs POST_NOTIFICATIONS before a foreground
         // service notification is shown; ask first, then proxy + VPN.
         if (android.os.Build.VERSION.SDK_INT >= 33
@@ -542,6 +554,16 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void stopVpnService() {
+        stopService(new Intent(this, TraceVpnService.class));
+        vpnOn = false;
+        refreshVpnButton();
+        runPy(() -> Python.getInstance().getModule("cassetteagent")
+            .callAttr("stop_live_proxy").toString());
+        refreshStatusCard(false);
+        showResult("VPN stopped. Traffic is direct again.");
+    }
+
     private void startVpnService() {
         Intent i = new Intent(this, TraceVpnService.class);
         // Same allowlist the recorder uses, so pump and recorder agree.
@@ -551,6 +573,8 @@ public class MainActivity extends AppCompatActivity {
         } else {
             startService(i);
         }
+        vpnOn = true;
+        refreshVpnButton();
         showResult("VPN started. HTTPS to example.com is recorded via "
             + "127.0.0.1:18081; DNS and other traffic go direct. "
             + "Open a site in the browser, then inspect live.wal.");
