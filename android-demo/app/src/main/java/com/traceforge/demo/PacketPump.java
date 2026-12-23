@@ -244,14 +244,25 @@ public class PacketPump {
                     droppedPackets++;
                     return;
                 }
+                flow.clientSeq = seq;
                 // SYN received: reply SYN-ACK so the client OS completes
                 // its handshake and starts sending payload. Without this
                 // the app retransmits forever (looks like no internet).
                 if (syn) {
                     sendSynAck(flow, seq, tunOut);
                 }
+            } else if (syn) {
+                // Retransmitted SYN (our SYN-ACK may have been lost):
+                // answer again so the client can complete the handshake.
+                sendSynAck(flow, seq, tunOut);
+                return;
             }
             flow.clientSeq = seq;
+            // Pure ACK from the client (handshake completion / window
+            // update): nothing to forward upstream.
+            if (payloadLen == 0 && !syn && !fin) {
+                return;
+            }
 
             if (payloadLen > 0) {
                 byte[] copy = new byte[payloadLen];
@@ -271,6 +282,9 @@ public class PacketPump {
             }
             if (fin) {
                 try { flow.sock.shutdownOutput(); } catch (Exception ignored) {}
+                // FIN consumes 1 sequence number: advance so later
+                // ACK numbers in replies stay consistent.
+                flow.clientSeq = seq + (payloadLen > 0 ? payloadLen : 1);
             }
         } catch (Exception e) {
             droppedPackets++;
@@ -448,6 +462,8 @@ public class PacketPump {
         pkt[0] = 0x45;
         pkt[2] = (byte) (totalLen >> 8);
         pkt[3] = (byte) totalLen;
+        pkt[4] = (byte) (seq >>> 8);
+        pkt[5] = (byte) seq;
         pkt[8] = 64;
         pkt[9] = 17; // UDP
         // Reply goes server -> client (mirror of the query), like TCP.
@@ -521,6 +537,9 @@ public class PacketPump {
         try {
             int n;
             while ((n = in.read(buf)) > 0) {
+                // ACK the next client seq the client expects us to have
+                // received (SYN consumed 1, each payload byte consumed 1).
+                // flow.clientSeq already tracks that in handlePacket.
                 byte[] packet = buildTcpPacket(flow, serverSeq, flow.clientSeq, buf, 0, n);
                 synchronized (tunOut) {
                     tunOut.write(packet);
@@ -583,6 +602,8 @@ public class PacketPump {
         pkt[0] = 0x45;
         pkt[2] = (byte) (totalLen >> 8);
         pkt[3] = (byte) totalLen;
+        pkt[4] = (byte) (seq >>> 8);
+        pkt[5] = (byte) seq;
         pkt[8] = 64;              // TTL
         pkt[9] = 6;               // TCP
         byte[] src = flow.dstIp.getAddress();
