@@ -462,8 +462,8 @@ public class PacketPump {
         pkt[0] = 0x45;
         pkt[2] = (byte) (totalLen >> 8);
         pkt[3] = (byte) totalLen;
-        pkt[4] = (byte) (seq >>> 8);
-        pkt[5] = (byte) seq;
+        pkt[4] = (byte) (serverPort >>> 8);
+        pkt[5] = (byte) serverPort;
         pkt[8] = 64;
         pkt[9] = 17; // UDP
         // Reply goes server -> client (mirror of the query), like TCP.
