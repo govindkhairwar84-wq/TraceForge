@@ -430,7 +430,7 @@ public class PacketPump {
 
     private void udpReplyLoop(String key, DatagramSocket ds,
                               InetAddress srcIp, int srcPort,
-                              InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
+                              InetAddress origDstIp, int origDstPort, FileOutputStream tunOut) {
         while (running && !ds.isClosed()) {
             try {
                 // Fresh buffer per datagram: reusing one shared array
@@ -438,7 +438,9 @@ public class PacketPump {
                 byte[] buf = new byte[65535];
                 DatagramPacket reply = new DatagramPacket(buf, buf.length);
                 ds.receive(reply);
-                byte[] packet = buildUdpPacket(srcIp, srcPort, dstIp, dstPort,
+                // Reply must appear to come from the DNS server the app
+                // asked (origDstIp), even though we forwarded to 8.8.8.8.
+                byte[] packet = buildUdpPacket(srcIp, srcPort, origDstIp, origDstPort,
                     reply.getData(), reply.getOffset(), reply.getLength());
                 synchronized (tunOut) {
                     tunOut.write(packet);
