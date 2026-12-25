@@ -122,17 +122,18 @@ public class TraceVpnService extends VpnService {
     }
 
     /**
-     * Close the interface first, then the pump. Closing the TUN fd is
-     * what actually unblocks the pump's read() and tears the tunnel
-     * down; stopping the pump alone left traffic black-holed.
+     * Close the interface first (unblocks the pump's blocking read and
+     * tears the tunnel down immediately), then stop the pump.
+     * Stopping the pump alone left traffic black-holed.
      */
     private void shutdownPump() {
         running = false;
-        if (pump != null) pump.stop();
+        ParcelFileDescriptor fd = tun;
+        tun = null;
         try {
-            if (tun != null) tun.close();
+            if (fd != null) fd.close();
         } catch (Exception ignored) {
         }
-        tun = null;
+        if (pump != null) pump.stop();
     }
 }

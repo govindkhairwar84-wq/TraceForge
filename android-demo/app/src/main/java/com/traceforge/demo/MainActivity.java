@@ -510,7 +510,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void refreshVpnButton() {
         if (vpnBtn == null) return;
-        vpnBtn.setText(vpnOn ? "Stop VPN capture" : "Start VPN capture (Phase 1 skeleton)");
+        vpnBtn.setText(vpnOn ? "Stop VPN capture"
+            : "Start VPN — experimental, may break internet");
     }
 
     private void toggleVpn() {
@@ -518,6 +519,20 @@ public class MainActivity extends AppCompatActivity {
             stopVpnService();
             return;
         }
+        // Experimental VPN can break connectivity (seen on device:
+        // 'no Internet / Private DNS cannot be accessed'). Confirm
+        // first so a stray tap never kills the user's internet.
+        new AlertDialog.Builder(this)
+            .setTitle("Start experimental VPN?")
+            .setMessage("Live capture is still Phase 1. While VPN is ON, "
+                + "internet may stop. All file-inspect features work "
+                + "without VPN. Continue only to test capture.")
+            .setPositiveButton("Start VPN", (dialog, which) -> startVpnAfterConsent())
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void startVpnAfterConsent() {
         // Android 13+ needs POST_NOTIFICATIONS before a foreground
         // service notification is shown; ask first, then proxy + VPN.
         if (android.os.Build.VERSION.SDK_INT >= 33
