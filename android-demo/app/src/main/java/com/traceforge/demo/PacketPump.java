@@ -135,6 +135,8 @@ public class PacketPump {
         int clientSeq;
         /** Next server byte we will send (starts at SERVER_ISN). */
         int serverSeq = SERVER_ISN;
+        /** Client advertised window (bytes), updated per packet. */
+        int clientWindow = 65535;
         final List<byte[]> pending = new ArrayList<>(); // bytes held until CONNECT 200
         boolean ready = true; // false while a proxied CONNECT is in flight
         Thread reader;
@@ -219,6 +221,7 @@ public class PacketPump {
             int srcPort = u16(pkt, tcpOff);
             int dstPort = u16(pkt, tcpOff + 2);
             int seq = read32(pkt, tcpOff + 4);
+            int clientWindow = u16(pkt, tcpOff + 14);
             int dataOff = ((pkt[tcpOff + 12] & 0xF0) >>> 4) * 4;
             if (dataOff < 20) { droppedPackets++; return; }
             int flags = pkt[tcpOff + 13] & 0xFF;
@@ -263,6 +266,8 @@ public class PacketPump {
                 sendSynAck(flow, seq, tunOut);
                 return;
             }
+            // Remember the client's advertised window for replies.
+            flow.clientWindow = clientWindow;
             // ACK number for replies = next client byte expected:
             // after SYN (consumes 1) it is seq+1, after data it is
             // seq+payloadLen. Keep it monotonic: never go backwards.
@@ -629,8 +634,9 @@ public class PacketPump {
         pkt[0] = 0x45;
         pkt[2] = (byte) (totalLen >> 8);
         pkt[3] = (byte) totalLen;
-        pkt[4] = (byte) (seq >>> 8);
-        pkt[5] = (byte) seq;
+        int ipId = (flow.serverSeq ^ flow.clientSeq) & 0xFFFF;
+        pkt[4] = (byte) (ipId >>> 8);
+        pkt[5] = (byte) ipId;
         pkt[6] = 0x40; // DF flag
         pkt[7] = 0;
         pkt[8] = 64;              // TTL
@@ -658,8 +664,9 @@ public class PacketPump {
         pkt[t + 11] = (byte) ack;
         pkt[t + 12] = 0x50;       // data offset = 5 words
         pkt[t + 13] = (byte) tcpFlags; // PSH+ACK data, SYN+ACK (0x12), RST+ACK (0x14)
-        pkt[t + 14] = (byte) 0x40; // window 16384
-        pkt[t + 15] = 0;
+        int win = flow.clientWindow & 0xFFFF;
+        pkt[t + 14] = (byte) (win >>> 8); // advertised window (client's)
+        pkt[t + 15] = (byte) win;
         System.arraycopy(data, off, pkt, t + 20, len);
         int tcpChk = tcpChecksum(src, dst, pkt, t, tcpLen);
         pkt[t + 16] = (byte) (tcpChk >> 8);

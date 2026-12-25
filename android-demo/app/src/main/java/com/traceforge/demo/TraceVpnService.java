@@ -111,23 +111,28 @@ public class TraceVpnService extends VpnService {
 
     @Override
     public void onRevoke() {
-        running = false;
-        if (pump != null) pump.stop();
-        try {
-            if (tun != null) tun.close();
-        } catch (Exception ignored) {
-        }
+        shutdownPump();
         stopSelf();
     }
 
     @Override
     public void onDestroy() {
+        shutdownPump();
+        super.onDestroy();
+    }
+
+    /**
+     * Close the interface first, then the pump. Closing the TUN fd is
+     * what actually unblocks the pump's read() and tears the tunnel
+     * down; stopping the pump alone left traffic black-holed.
+     */
+    private void shutdownPump() {
         running = false;
         if (pump != null) pump.stop();
         try {
             if (tun != null) tun.close();
         } catch (Exception ignored) {
         }
-        super.onDestroy();
+        tun = null;
     }
 }
