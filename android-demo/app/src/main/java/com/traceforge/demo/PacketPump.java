@@ -257,7 +257,13 @@ public class PacketPump {
                 sendSynAck(flow, seq, tunOut);
                 return;
             }
-            flow.clientSeq = seq;
+            // ACK number for replies = next client byte expected:
+            // after SYN (consumes 1) it is seq+1, after data it is
+            // seq+payloadLen. Keep it monotonic: never go backwards.
+            int expected = seq + (payloadLen > 0 ? payloadLen : (syn ? 1 : 0));
+            if (expected > flow.clientSeq || flow.clientSeq == 0) {
+                flow.clientSeq = expected;
+            }
             // Pure ACK from the client (handshake completion / window
             // update): nothing to forward upstream.
             if (payloadLen == 0 && !syn && !fin) {
@@ -284,7 +290,10 @@ public class PacketPump {
                 try { flow.sock.shutdownOutput(); } catch (Exception ignored) {}
                 // FIN consumes 1 sequence number: advance so later
                 // ACK numbers in replies stay consistent.
-                flow.clientSeq = seq + (payloadLen > 0 ? payloadLen : 1);
+                int finExpected = seq + payloadLen + 1;
+                if (finExpected > flow.clientSeq) {
+                    flow.clientSeq = finExpected;
+                }
             }
         } catch (Exception e) {
             droppedPackets++;
@@ -466,6 +475,8 @@ public class PacketPump {
         pkt[3] = (byte) totalLen;
         pkt[4] = (byte) (serverPort >>> 8);
         pkt[5] = (byte) serverPort;
+        pkt[6] = 0x40; // DF flag
+        pkt[7] = 0;
         pkt[8] = 64;
         pkt[9] = 17; // UDP
         // Reply goes server -> client (mirror of the query), like TCP.
@@ -610,6 +621,8 @@ public class PacketPump {
         pkt[9] = 6;               // TCP
         byte[] src = flow.dstIp.getAddress();
         byte[] dst = flow.srcIp.getAddress();
+        pkt[6] = 0x40; // DF flag
+        pkt[7] = 0;
         System.arraycopy(src, 0, pkt, 12, 4);
         System.arraycopy(dst, 0, pkt, 16, 4);
         int ipChk = checksum(pkt, 0, 20);
