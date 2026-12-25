@@ -1,20 +1,20 @@
 package com.traceforge.demo;
 
 import android.net.VpnService;
+import java.io.BufferedInputStream;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.io.BufferedInputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -26,30 +26,33 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Minimal IPv4 stream forwarder for the TUN interface.
+ * Minimal userspace IPv4+TCP forwarder for the TUN interface.
  *
- * Scope (Phase 1, deliberately small): IPv4 TCP + DNS/UDP only.
- * Other UDP (QUIC/HTTP3), IPv6, and IP fragmentation are dropped.
- * Each TCP 4-tuple flow gets one protected socket; payload bytes are
- * relayed both ways. Replies are written back into the TUN with a
- * hand-built IPv4/TCP or IPv4/UDP header (checksums computed here).
- * This is a stream forwarder, not a general TCP stack: it assumes
- * in-order delivery from Android's TUN (the kernel side handles
- * retransmission to the app).
+ * This is a stream forwarder, not a full TCP stack:
+ * <ul>
+ *   <li>We actively answer the client's SYN with SYN-ACK (seq 1000)
+ *       so the client OS completes its handshake and sends payload.</li>
+ *   <li>Replies carry seq=serverSeq and ack=next expected client byte
+ *       (SYN consumes 1, each payload byte 1, FIN 1), all unsigned
+ *       32-bit arithmetic via int overflow.</li>
+ *   <li>Retransmitted SYN gets a fresh SYN-ACK; pure ACKs are ignored;
+ *       upstream-open failures get RST+ACK so apps fail fast.</li>
+ *   <li>DNS (UDP/53) is forwarded direct via protected sockets;
+ *       replies are spoofed to appear from the originally asked
+ *       server. Other UDP (QUIC/HTTP3) and IPv6 are dropped.</li>
+ * </ul>
  *
- * HTTPS/HTTP interception (Phase 1 Part 2): flows to port 80/443
- * for allowlisted hosts are routed through the embedded pyproxy via
- * an HTTP CONNECT handshake — the proxy reply is awaited BEFORE any
- * payload byte is forwarded — then raw TLS/plain bytes are relayed.
- * All other traffic (including DNS) goes direct via protect()ed
- * sockets so the device stays online. If the proxy is down,
- * allowlisted HTTPS flows fail closed rather than leaking around
- * the recorder unrecorded.
+ * HTTPS/HTTP interception (Phase 1 Part 2): flows to port 80/443 for
+ * allowlisted hosts are routed through the embedded pyproxy via an
+ * HTTP CONNECT handshake, awaited BEFORE any payload byte is
+ * forwarded (payload is buffered meanwhile). Proxy reply not 200 or
+ * proxy down = fail closed. All other TCP goes direct.
  */
 public class PacketPump {
     private static final int MAX_PACKET = 65535;
     private static final String PROXY_HOST = "127.0.0.1";
     private static final int PROXY_PORT = 18081;
+    private static final int SERVER_ISN = 1000;
 
     private final VpnService vpn;
     private final boolean interceptHttp;
@@ -122,24 +125,27 @@ public class PacketPump {
 
     private static final class Flow {
         final String key;
-        final InetAddress srcIp;
-        final int srcPort;
-        final InetAddress dstIp;
-        final int dstPort;
+        final InetAddress clientIp;   // original packet source (the app)
+        final int clientPort;
+        final InetAddress serverIp;   // original packet destination
+        final int serverPort;
         final Socket sock;
         final OutputStream toNet;
-        int clientSeq;      // next expected seq is tracked loosely
+        /** Next client byte we expect (unsigned via int overflow). */
+        int clientSeq;
+        /** Next server byte we will send (starts at SERVER_ISN). */
+        int serverSeq = SERVER_ISN;
         final List<byte[]> pending = new ArrayList<>(); // bytes held until CONNECT 200
         boolean ready = true; // false while a proxied CONNECT is in flight
         Thread reader;
 
-        Flow(String key, InetAddress srcIp, int srcPort,
-             InetAddress dstIp, int dstPort, Socket sock) throws IOException {
+        Flow(String key, InetAddress clientIp, int clientPort,
+             InetAddress serverIp, int serverPort, Socket sock) throws IOException {
             this.key = key;
-            this.srcIp = srcIp;
-            this.srcPort = srcPort;
-            this.dstIp = dstIp;
-            this.dstPort = dstPort;
+            this.clientIp = clientIp;
+            this.clientPort = clientPort;
+            this.serverIp = serverIp;
+            this.serverPort = serverPort;
             this.sock = sock;
             this.toNet = sock.getOutputStream();
         }
@@ -174,7 +180,7 @@ public class PacketPump {
             if (version != 4) { droppedPackets++; return; }
             int ihl = (pkt[0] & 0x0F) * 4;
             if (ihl < 20 || len < ihl + 20) { droppedPackets++; return; }
-            int totalLen = ((pkt[2] & 0xFF) << 8) | (pkt[3] & 0xFF);
+            int totalLen = u16(pkt, 2);
             if (totalLen < ihl || totalLen > len) totalLen = len;
             int protocol = pkt[9] & 0xFF;
 
@@ -183,12 +189,12 @@ public class PacketPump {
             InetAddress dstIp = Inet4Address.getByAddress(
                 new byte[]{pkt[16], pkt[17], pkt[18], pkt[19]});
 
-            if (protocol == 17) { // UDP: DNS goes to 8.8.8.8 direct, rest dropped
+            if (protocol == 17) { // UDP: DNS (53) goes to 8.8.8.8 direct, rest dropped
                 if (len >= ihl + 8) {
-                    int sPort = ((pkt[ihl] & 0xFF) << 8) | (pkt[ihl + 1] & 0xFF);
-                    int dPort = ((pkt[ihl + 2] & 0xFF) << 8) | (pkt[ihl + 3] & 0xFF);
+                    int sPort = u16(pkt, ihl);
+                    int dPort = u16(pkt, ihl + 2);
                     if (dPort == 53) {
-                        int udpLen = ((pkt[ihl + 4] & 0xFF) << 8) | (pkt[ihl + 5] & 0xFF);
+                        int udpLen = u16(pkt, ihl + 4);
                         int plen = udpLen - 8;
                         int poff = ihl + 8;
                         if (plen > 0 && poff + plen <= len) {
@@ -210,8 +216,8 @@ public class PacketPump {
             if (protocol != 6) { droppedPackets++; return; } // TCP only (rest)
 
             int tcpOff = ihl;
-            int srcPort = ((pkt[tcpOff] & 0xFF) << 8) | (pkt[tcpOff + 1] & 0xFF);
-            int dstPort = ((pkt[tcpOff + 2] & 0xFF) << 8) | (pkt[tcpOff + 3] & 0xFF);
+            int srcPort = u16(pkt, tcpOff);
+            int dstPort = u16(pkt, tcpOff + 2);
             int seq = read32(pkt, tcpOff + 4);
             int dataOff = ((pkt[tcpOff + 12] & 0xF0) >>> 4) * 4;
             if (dataOff < 20) { droppedPackets++; return; }
@@ -261,7 +267,7 @@ public class PacketPump {
             // after SYN (consumes 1) it is seq+1, after data it is
             // seq+payloadLen. Keep it monotonic: never go backwards.
             int expected = seq + (payloadLen > 0 ? payloadLen : (syn ? 1 : 0));
-            if (expected > flow.clientSeq || flow.clientSeq == 0) {
+            if (flow.clientSeq == 0 || seqAfter(expected, flow.clientSeq)) {
                 flow.clientSeq = expected;
             }
             // Pure ACK from the client (handshake completion / window
@@ -291,13 +297,18 @@ public class PacketPump {
                 // FIN consumes 1 sequence number: advance so later
                 // ACK numbers in replies stay consistent.
                 int finExpected = seq + payloadLen + 1;
-                if (finExpected > flow.clientSeq) {
+                if (seqAfter(finExpected, flow.clientSeq)) {
                     flow.clientSeq = finExpected;
                 }
             }
         } catch (Exception e) {
             droppedPackets++;
         }
+    }
+
+    /** True if a is strictly after b in unsigned 32-bit sequence space. */
+    private static boolean seqAfter(int a, int b) {
+        return (a - b) > 0;
     }
 
     private Flow openFlow(String key, InetAddress srcIp, int srcPort,
@@ -546,19 +557,18 @@ public class PacketPump {
 
     private void readerLoop(Flow flow, FileOutputStream tunOut, InputStream in) {
         byte[] buf = new byte[16384];
-        int serverSeq = 1000;
         try {
             int n;
             while ((n = in.read(buf)) > 0) {
                 // ACK the next client seq the client expects us to have
                 // received (SYN consumed 1, each payload byte consumed 1).
                 // flow.clientSeq already tracks that in handlePacket.
-                byte[] packet = buildTcpPacket(flow, serverSeq, flow.clientSeq, buf, 0, n);
+                byte[] packet = buildTcpPacket(flow, flow.serverSeq, flow.clientSeq, buf, 0, n);
                 synchronized (tunOut) {
                     tunOut.write(packet);
                     tunOut.flush();
                 }
-                serverSeq += n;
+                flow.serverSeq += n;
                 forwardedBytes += n;
             }
         } catch (IOException ignored) {
@@ -576,10 +586,14 @@ public class PacketPump {
             | ((b[off + 2] & 0xFF) << 8) | (b[off + 3] & 0xFF);
     }
 
+    private static int u16(byte[] b, int off) {
+        return ((b[off] & 0xFF) << 8) | (b[off + 1] & 0xFF);
+    }
+
     /** SYN-ACK for a fresh flow: seq = serverIsn, ack = clientSeq + 1. */
     private void sendSynAck(Flow flow, int clientSynSeq, FileOutputStream tunOut) {
         try {
-            byte[] pkt = buildTcpPacket(flow, 1000, clientSynSeq + 1, new byte[0], 0, 0, 0x12);
+            byte[] pkt = buildTcpPacket(flow, SERVER_ISN, clientSynSeq + 1, new byte[0], 0, 0, 0x12);
             synchronized (tunOut) {
                 tunOut.write(pkt);
                 tunOut.flush();
@@ -617,12 +631,12 @@ public class PacketPump {
         pkt[3] = (byte) totalLen;
         pkt[4] = (byte) (seq >>> 8);
         pkt[5] = (byte) seq;
-        pkt[8] = 64;              // TTL
-        pkt[9] = 6;               // TCP
-        byte[] src = flow.dstIp.getAddress();
-        byte[] dst = flow.srcIp.getAddress();
         pkt[6] = 0x40; // DF flag
         pkt[7] = 0;
+        pkt[8] = 64;              // TTL
+        pkt[9] = 6;               // TCP
+        byte[] src = flow.serverIp.getAddress();
+        byte[] dst = flow.clientIp.getAddress();
         System.arraycopy(src, 0, pkt, 12, 4);
         System.arraycopy(dst, 0, pkt, 16, 4);
         int ipChk = checksum(pkt, 0, 20);
@@ -630,10 +644,10 @@ public class PacketPump {
         pkt[11] = (byte) ipChk;
         // TCP header (server -> client)
         int t = 20;
-        pkt[t] = (byte) (flow.dstPort >> 8);
-        pkt[t + 1] = (byte) flow.dstPort;
-        pkt[t + 2] = (byte) (flow.srcPort >> 8);
-        pkt[t + 3] = (byte) flow.srcPort;
+        pkt[t] = (byte) (flow.serverPort >> 8);
+        pkt[t + 1] = (byte) flow.serverPort;
+        pkt[t + 2] = (byte) (flow.clientPort >> 8);
+        pkt[t + 3] = (byte) flow.clientPort;
         pkt[t + 4] = (byte) (seq >>> 24);
         pkt[t + 5] = (byte) (seq >>> 16);
         pkt[t + 6] = (byte) (seq >>> 8);
