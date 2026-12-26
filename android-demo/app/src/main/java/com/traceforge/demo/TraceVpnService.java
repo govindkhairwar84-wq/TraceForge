@@ -81,6 +81,8 @@ public class TraceVpnService extends VpnService {
                 .addAddress("10.8.0.2", 24)
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer("8.8.8.8")
+                .setBlocking(true)
+                .addDisallowedApplication(getPackageName())
                 .setSession("TraceForge")
                 .establish();
             if (tun == null) {
@@ -97,8 +99,8 @@ public class TraceVpnService extends VpnService {
             pump = new PacketPump(this, true, hosts);
             pump.run(tun.getFileDescriptor(),
                 new ParcelFileDescriptor.AutoCloseOutputStream(tun));
-        } catch (Exception ignored) {
-            // Tunnel errors are non-fatal to the app UI; stop cleanly.
+        } catch (Exception e) {
+            Log.e("TraceVpnService", "pump crashed", e);
         } finally {
             running = false;
             if (pump != null) pump.stop();

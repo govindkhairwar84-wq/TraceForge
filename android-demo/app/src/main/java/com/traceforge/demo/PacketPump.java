@@ -63,6 +63,7 @@ public class PacketPump {
         return t;
     });
     private final Map<String, Flow> flows = new ConcurrentHashMap<>();
+    private final Set<String> pendingConnects = ConcurrentHashMap.newKeySet();
     private final Map<String, DatagramSocket> udpSockets = new ConcurrentHashMap<>();
     private volatile boolean running = false;
     private volatile long forwardedBytes = 0;
@@ -137,8 +138,10 @@ public class PacketPump {
         int serverSeq = SERVER_ISN;
         /** Client advertised window (bytes), updated per packet. */
         int clientWindow = 65535;
-        final List<byte[]> pending = new ArrayList<>(); // bytes held until CONNECT 200
-        boolean ready = true; // false while a proxied CONNECT is in flight
+        final List<byte[]> pending = new ArrayList<>(); // bytes held until upstream ready
+        boolean ready = true; // false while connect/CONNECT is in flight
+        boolean connecting = false; // true while background connect runs
+        boolean synAckSent = false;
         Thread reader;
 
         Flow(String key, InetAddress clientIp, int clientPort,
@@ -245,25 +248,45 @@ public class PacketPump {
             Flow flow = flows.get(key);
             if (flow == null) {
                 if (!syn && payloadLen == 0) { droppedPackets++; return; }
-                flow = openFlow(key, srcIp, srcPort, dstIp, dstPort, tunOut);
-                if (flow == null) {
-                    // Upstream unavailable: answer RST so the app fails
-                    // fast instead of hanging with no internet.
-                    sendRst(srcIp, srcPort, dstIp, dstPort, seq, tunOut);
-                    droppedPackets++;
-                    return;
+                // Never block the TUN read thread on connect(): a slow or
+                // unreachable upstream would freeze DNS and every other
+                // flow behind it. Connect happens on the worker pool;
+                // SYN-ACK is sent from there once the flow is live, and
+                // payload arriving meanwhile is buffered on the Flow.
+                if (!pendingConnects.add(key)) {
+                    return; // connect already in flight for this tuple
                 }
-                flow.clientSeq = seq;
-                // SYN received: reply SYN-ACK so the client OS completes
-                // its handshake and starts sending payload. Without this
-                // the app retransmits forever (looks like no internet).
-                if (syn) {
-                    sendSynAck(flow, seq, tunOut);
-                }
+                final String fkey = key;
+                pool.execute(() -> {
+                    Flow opened = null;
+                    try {
+                        opened = openFlow(fkey, srcIp, srcPort, dstIp, dstPort, tunOut);
+                    } catch (Exception ignored) {
+                        opened = null;
+                    } finally {
+                        pendingConnects.remove(fkey);
+                    }
+                    if (opened == null) {
+                        sendRst(srcIp, srcPort, dstIp, dstPort, seq, tunOut);
+                        droppedPackets++;
+                        return;
+                    }
+                    synchronized (opened) {
+                        if (!opened.synAckSent) {
+                            opened.clientSeq = seq;
+                            sendSynAck(opened, seq, tunOut);
+                            opened.synAckSent = true;
+                        }
+                    }
+                });
+                return;
             } else if (syn) {
                 // Retransmitted SYN (our SYN-ACK may have been lost):
                 // answer again so the client can complete the handshake.
-                sendSynAck(flow, seq, tunOut);
+                synchronized (flow) {
+                    sendSynAck(flow, seq, tunOut);
+                    flow.synAckSent = true;
+                }
                 return;
             }
             // Remember the client's advertised window for replies.
@@ -322,23 +345,51 @@ public class PacketPump {
             return openProxiedFlow(key, srcIp, srcPort, dstIp, dstPort, tunOut);
         }
         Socket sock = new Socket();
+        final Flow flow;
         try {
             if (!vpn.protect(sock)) {
                 sock.close();
                 return null;
             }
-            sock.connect(new InetSocketAddress(dstIp, dstPort), 10000);
-            sock.setTcpNoDelay(true);
-            Flow flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
-            flows.put(key, flow);
-            flow.reader = new Thread(() -> readerLoop(flow, tunOut), "tf-reader");
-            flow.reader.setDaemon(true);
-            flow.reader.start();
-            return flow;
+            flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
         } catch (IOException e) {
             try { sock.close(); } catch (Exception ignored) {}
             return null;
         }
+        synchronized (flow) {
+            flow.ready = false;
+            flow.connecting = true;
+        }
+        flows.put(key, flow);
+        pool.execute(() -> {
+            boolean ok = false;
+            try {
+                sock.connect(new InetSocketAddress(dstIp, dstPort), 10000);
+                sock.setTcpNoDelay(true);
+                synchronized (flow) {
+                    for (byte[] chunk : flow.pending) {
+                        flow.toNet.write(chunk);
+                        forwardedBytes += chunk.length;
+                    }
+                    flow.pending.clear();
+                    flow.toNet.flush();
+                    flow.ready = true;
+                    flow.connecting = false;
+                }
+                ok = true;
+                flow.reader = new Thread(() -> readerLoop(flow, tunOut), "tf-reader");
+                flow.reader.setDaemon(true);
+                flow.reader.start();
+            } catch (Exception e) {
+                droppedPackets++;
+            } finally {
+                if (!ok) {
+                    flows.remove(key, flow);
+                    flow.closeQuietly();
+                }
+            }
+        });
+        return flow;
     }
 
     /**
