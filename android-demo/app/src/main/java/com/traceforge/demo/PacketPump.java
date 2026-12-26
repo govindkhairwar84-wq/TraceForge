@@ -565,10 +565,14 @@ public class PacketPump {
         try {
             int n;
             while ((n = in.read(buf)) > 0) {
-                // ACK the next client seq the client expects us to have
-                // received (SYN consumed 1, each payload byte consumed 1).
-                // flow.clientSeq already tracks that in handlePacket.
-                byte[] packet = buildTcpPacket(flow, flow.serverSeq, flow.clientSeq, buf, 0, n);
+                // ACK number must be sent BEFORE advancing serverSeq:
+                // clientSeq is the next expected client byte (already
+                // includes SYN+1 and all received payload).
+                int ackNow;
+                synchronized (flow) {
+                    ackNow = flow.clientSeq;
+                }
+                byte[] packet = buildTcpPacket(flow, flow.serverSeq, ackNow, buf, 0, n);
                 synchronized (tunOut) {
                     tunOut.write(packet);
                     tunOut.flush();
