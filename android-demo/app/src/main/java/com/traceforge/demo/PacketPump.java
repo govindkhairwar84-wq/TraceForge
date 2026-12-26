@@ -65,6 +65,7 @@ public class PacketPump {
     private final Map<String, Flow> flows = new ConcurrentHashMap<>();
     private final Set<String> pendingConnects = ConcurrentHashMap.newKeySet();
     private final Map<String, DatagramSocket> udpSockets = new ConcurrentHashMap<>();
+    private int ipIdCounter = 1;
     private volatile boolean running = false;
     private volatile long forwardedBytes = 0;
     private volatile int droppedPackets = 0;
@@ -540,8 +541,13 @@ public class PacketPump {
         pkt[0] = 0x45;
         pkt[2] = (byte) (totalLen >> 8);
         pkt[3] = (byte) totalLen;
-        pkt[4] = (byte) (serverPort >>> 8);
-        pkt[5] = (byte) serverPort;
+        int ipId;
+        synchronized (this) {
+            ipId = ipIdCounter++ & 0xFFFF;
+            if (ipId == 0) ipId = ipIdCounter++ & 0xFFFF;
+        }
+        pkt[4] = (byte) (ipId >>> 8);
+        pkt[5] = (byte) ipId;
         pkt[6] = 0x40; // DF flag
         pkt[7] = 0;
         pkt[8] = 64;
