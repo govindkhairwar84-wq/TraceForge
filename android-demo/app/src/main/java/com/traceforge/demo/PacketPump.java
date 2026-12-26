@@ -53,6 +53,9 @@ public class PacketPump {
     private static final String PROXY_HOST = "127.0.0.1";
     private static final int PROXY_PORT = 18081;
     private static final int SERVER_ISN = 1000;
+    /** Max TCP payload per segment so IP+TCP headers stay under typical TUN MTU ~1500. */
+    private static final int MAX_TCP_PAYLOAD = 1400;
+    private static final int FIN = 0x01, ACK = 0x10;
 
     private final VpnService vpn;
     private final boolean interceptHttp;
@@ -135,10 +138,11 @@ public class PacketPump {
         final OutputStream toNet;
         /** Next client byte we expect (unsigned via int overflow). */
         int clientSeq;
-        /** Next server byte we will send (starts at SERVER_ISN). */
-        int serverSeq = SERVER_ISN;
+        /** Next server byte we will send. SYN consumes SERVER_ISN, so data starts at +1. */
+        int serverSeq = SERVER_ISN + 1;
         /** Client advertised window (bytes), updated per packet. */
         int clientWindow = 65535;
+        boolean finSent = false;
         final List<byte[]> pending = new ArrayList<>(); // bytes held until upstream ready
         boolean ready = true; // false while connect/CONNECT is in flight
         boolean connecting = false; // true while background connect runs
@@ -622,20 +626,38 @@ public class PacketPump {
         try {
             int n;
             while ((n = in.read(buf)) > 0) {
-                // ACK number must be sent BEFORE advancing serverSeq:
-                // clientSeq is the next expected client byte (already
-                // includes SYN+1 and all received payload).
-                int ackNow;
-                synchronized (flow) {
-                    ackNow = flow.clientSeq;
+                // Split into MSS-sized segments so IP total stays under
+                // the usual ~1500-byte TUN MTU (never one giant packet).
+                int offset = 0;
+                while (offset < n) {
+                    int chunk = Math.min(MAX_TCP_PAYLOAD, n - offset);
+                    int ackNow;
+                    synchronized (flow) {
+                        ackNow = flow.clientSeq;
+                    }
+                    byte[] packet = buildTcpPacket(flow, flow.serverSeq, ackNow,
+                        buf, offset, chunk);
+                    synchronized (tunOut) {
+                        tunOut.write(packet);
+                        tunOut.flush();
+                    }
+                    flow.serverSeq += chunk;
+                    forwardedBytes += chunk;
+                    offset += chunk;
                 }
-                byte[] packet = buildTcpPacket(flow, flow.serverSeq, ackNow, buf, 0, n);
-                synchronized (tunOut) {
-                    tunOut.write(packet);
-                    tunOut.flush();
+            }
+            // Upstream EOF: send FIN+ACK so the client sees a clean close.
+            synchronized (flow) {
+                if (!flow.finSent) {
+                    byte[] finPkt = buildTcpPacket(flow, flow.serverSeq, flow.clientSeq,
+                        new byte[0], 0, 0, FIN | ACK);
+                    flow.serverSeq += 1;
+                    flow.finSent = true;
+                    synchronized (tunOut) {
+                        tunOut.write(finPkt);
+                        tunOut.flush();
+                    }
                 }
-                flow.serverSeq += n;
-                forwardedBytes += n;
             }
         } catch (IOException ignored) {
             // peer closed: fall through, remove flow below
