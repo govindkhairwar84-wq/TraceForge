@@ -31,14 +31,21 @@ public class TraceVpnService extends VpnService {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         startForegroundWithNotification();
+        if (intent == null) {
+            // System restarted us after a kill with no command intent.
+            // Do not resurrect the tunnel on our own: the user may have
+            // stopped capture, and re-establishing silently would leave
+            // the UI showing VPN off while traffic is black-holed.
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         if (!running) {
             running = true;
-            final String hostsExtra = intent != null
-                ? intent.getStringExtra("allowed_hosts") : null;
+            final String hostsExtra = intent.getStringExtra("allowed_hosts");
             pumpThread = new Thread(() -> runPump(hostsExtra), "tf-vpn-pump");
             pumpThread.start();
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private void startForegroundWithNotification() {
@@ -82,6 +89,7 @@ public class TraceVpnService extends VpnService {
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer("8.8.8.8")
                 .setBlocking(true)
+                .setMtu(1500)
                 .addDisallowedApplication(getPackageName())
                 .setSession("TraceForge")
                 .establish();
@@ -124,18 +132,20 @@ public class TraceVpnService extends VpnService {
     }
 
     /**
-     * Close the interface first (unblocks the pump's blocking read and
-     * tears the tunnel down immediately), then stop the pump.
-     * Stopping the pump alone left traffic black-holed.
+     * Stop the pump first: stop() closes the TUN input stream, which
+     * unblocks the pump thread parked in read(). Only then close the
+     * interface. Closing just the ParcelFileDescriptor from this
+     * thread left the blocked read (and the tunnel) alive, so traffic
+     * kept black-holing after the user pressed stop.
      */
     private void shutdownPump() {
         running = false;
+        if (pump != null) pump.stop();
         ParcelFileDescriptor fd = tun;
         tun = null;
         try {
             if (fd != null) fd.close();
         } catch (Exception ignored) {
         }
-        if (pump != null) pump.stop();
     }
 }

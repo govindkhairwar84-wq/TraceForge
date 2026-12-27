@@ -70,6 +70,9 @@ public class PacketPump {
     private final Map<String, DatagramSocket> udpSockets = new ConcurrentHashMap<>();
     private int ipIdCounter = 1;
     private volatile boolean running = false;
+    private volatile boolean stopped = false;
+    /** TUN read side, kept so stop() can close it and unblock read(). */
+    private volatile InputStream tunIn;
     private volatile long forwardedBytes = 0;
     private volatile int droppedPackets = 0;
 
@@ -117,6 +120,15 @@ public class PacketPump {
 
     public void stop() {
         running = false;
+        stopped = true;
+        // Closing the TUN input stream is what reliably unblocks the
+        // pump thread parked in read(); closing only the
+        // ParcelFileDescriptor from another thread does not. Other
+        // VPN apps (e.g. Orbot) close their FileInputStream the same way.
+        InputStream in = tunIn;
+        if (in != null) {
+            try { in.close(); } catch (Exception ignored) {}
+        }
         for (Flow f : flows.values()) {
             f.closeQuietly();
         }
@@ -167,9 +179,18 @@ public class PacketPump {
 
     /** Run the blocking read loop on the calling thread. */
     public void run(FileDescriptor tunFd, FileOutputStream tunOut) {
+        InputStream in = new FileInputStream(tunFd);
+        tunIn = in;
+        if (stopped) {
+            // stop() raced ahead of run(): do not enter the read loop
+            // on an already-closed tunnel.
+            try { in.close(); } catch (Exception ignored) {}
+            tunIn = null;
+            return;
+        }
         running = true;
         byte[] buf = new byte[MAX_PACKET];
-        try (InputStream in = new FileInputStream(tunFd)) {
+        try {
             while (running) {
                 int n = in.read(buf);
                 if (n < 0) break;
@@ -181,6 +202,7 @@ public class PacketPump {
         } finally {
             running = false;
             stop();
+            tunIn = null;
         }
     }
 
