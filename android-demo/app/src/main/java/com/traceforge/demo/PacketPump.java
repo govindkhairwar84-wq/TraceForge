@@ -51,6 +51,8 @@ import java.util.concurrent.Executors;
  */
 public class PacketPump {
     private static final String TAG = "tf-pump";
+    /** Result of the O_NONBLOCK fcntl attempt; shown by the stop watchdog. */
+    public static volatile boolean nonblockingOk = false;
     private static final int MAX_PACKET = 65535;
     private static final String PROXY_HOST = "127.0.0.1";
     private static final int PROXY_PORT = 18081;
@@ -264,7 +266,7 @@ public class PacketPump {
         // With O_NONBLOCK the read spins on EAGAIN and notices
         // `stopped` within ~10ms; the reader then exits and the
         // service closing the ParcelFileDescriptor tears the TUN down.
-        trySetNonblocking(tunFd);
+        nonblockingOk = trySetNonblocking(tunFd);
         if (stopped) {
             // stop() raced ahead of run(): do not enter the read loop
             // on an already-closed tunnel.

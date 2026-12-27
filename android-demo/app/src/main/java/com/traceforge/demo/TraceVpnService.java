@@ -35,6 +35,8 @@ public class TraceVpnService extends VpnService {
      * tunnel) was still present.
      */
     public static volatile boolean pumpRunning = false;
+    /** Human-readable outcome of the last shutdownPump join; for the stop watchdog UI. */
+    public static volatile String lastStopInfo = "";
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -172,6 +174,9 @@ public class TraceVpnService extends VpnService {
             }
             Log.i("TraceVpnService",
                 "pump thread alive after stop join: " + t.isAlive());
+            lastStopInfo = "pumpAliveAfterJoin=" + t.isAlive();
+        } else {
+            lastStopInfo = "noPumpThreadToJoin";
         }
     }
 }

@@ -592,6 +592,33 @@ public class MainActivity extends AppCompatActivity {
             ? "VPN stop requested — pump still exiting. The key icon "
               + "stays until it finishes; check back in a few seconds."
             : "VPN stopped. Traffic is direct again.");
+        // Watchdog: in v0.33/v0.34 device tests the key icon (live
+        // tunnel) was still present >60s after stop, i.e. close +
+        // poll + join did not kill the reader on this device.
+        // If the pump is still alive 5s after stop, warn with the
+        // diagnostics we have, then kill this process: the kernel
+        // releases every fd on process death, so the TUN dies and
+        // internet returns without a phone restart. Normal stops
+        // exit in well under a second and never reach the kill.
+        new android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed(() -> {
+                refreshVpnButton();
+                if (vpnOn) return; // user already started again
+                if (!TraceVpnService.pumpRunning) {
+                    showResult("VPN stopped. Traffic is direct again.");
+                    return;
+                }
+                showResult("Pump still alive 5s after stop "
+                    + "(nonblocking=" + PacketPump.nonblockingOk + ", "
+                    + TraceVpnService.lastStopInfo + "). Restarting "
+                    + "the app process so the tunnel dies — reopen "
+                    + "the app afterwards.");
+                new android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed(
+                        () -> android.os.Process.killProcess(
+                            android.os.Process.myPid()),
+                        3000);
+            }, 5000);
     }
 
     private void startVpnService() {
