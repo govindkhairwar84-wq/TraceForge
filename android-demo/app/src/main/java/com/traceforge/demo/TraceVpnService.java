@@ -139,6 +139,7 @@ public class TraceVpnService extends VpnService {
      * kept black-holing after the user pressed stop.
      */
     private void shutdownPump() {
+        Log.i("TraceVpnService", "shutdownPump: stopping pump, closing TUN");
         running = false;
         if (pump != null) pump.stop();
         ParcelFileDescriptor fd = tun;

@@ -1,7 +1,7 @@
 package com.traceforge.demo;
 
 import android.net.VpnService;
-import android.system.Os;
+import android.util.Log;
 import java.io.BufferedInputStream;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
@@ -50,6 +50,7 @@ import java.util.concurrent.Executors;
  * proxy down = fail closed. All other TCP goes direct.
  */
 public class PacketPump {
+    private static final String TAG = "tf-pump";
     private static final int MAX_PACKET = 65535;
     private static final String PROXY_HOST = "127.0.0.1";
     private static final int PROXY_PORT = 18081;
@@ -122,6 +123,7 @@ public class PacketPump {
     public int activeFlows() { return flows.size(); }
 
     public void stop() {
+        Log.i(TAG, "stop() called");
         running = false;
         stopped = true;
         // The read loop polls a non-blocking fd and sees `stopped`
@@ -147,6 +149,29 @@ public class PacketPump {
         }
         udpSockets.clear();
         pool.shutdownNow();
+    }
+
+    /**
+     * Set O_NONBLOCK on the TUN fd via reflection on
+     * android.system.Os.fcntlInt (F_GETFL=3 / F_SETFL=4): there is no
+     * public SDK API for this, and Os has no setBlocking method.
+     * Returns false (blocking reads, stop relies on close) if the
+     * hidden-API reflection is denied on this Android version.
+     */
+    private static boolean trySetNonblocking(FileDescriptor fd) {
+        try {
+            Class<?> os = Class.forName("android.system.Os");
+            java.lang.reflect.Method fcntl = os.getMethod("fcntlInt",
+                FileDescriptor.class, int.class, int.class);
+            Object cur = fcntl.invoke(null, fd, 3, 0);
+            int flags = ((Number) cur).intValue();
+            fcntl.invoke(null, fd, 4, flags | 2048); // F_SETFL, O_NONBLOCK
+            Log.i(TAG, "TUN fd set non-blocking (flags=" + flags + ")");
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "fcntl O_NONBLOCK failed; reads stay blocking", e);
+            return false;
+        }
     }
 
     /** True if t (or a cause) is an EAGAIN from a non-blocking fd. */
@@ -239,11 +264,7 @@ public class PacketPump {
         // With O_NONBLOCK the read spins on EAGAIN and notices
         // `stopped` within ~10ms; the reader then exits and the
         // service closing the ParcelFileDescriptor tears the TUN down.
-        try {
-            Os.setBlocking(tunFd, false);
-        } catch (Exception ignored) {
-            // Fall back to blocking reads (stop then relies on close).
-        }
+        trySetNonblocking(tunFd);
         if (stopped) {
             // stop() raced ahead of run(): do not enter the read loop
             // on an already-closed tunnel.
@@ -273,6 +294,7 @@ public class PacketPump {
                 handlePacket(buf, n, tunOut);
             }
         } finally {
+            Log.i(TAG, "TUN read loop exiting");
             running = false;
             stop();
             tunIn = null;
