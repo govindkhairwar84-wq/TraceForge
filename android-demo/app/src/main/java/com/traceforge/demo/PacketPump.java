@@ -240,7 +240,7 @@ public class PacketPump {
         // `stopped` within ~10ms; the reader then exits and the
         // service closing the ParcelFileDescriptor tears the TUN down.
         try {
-            Os.setNonblocking(tunFd, true);
+            Os.setBlocking(tunFd, false);
         } catch (Exception ignored) {
             // Fall back to blocking reads (stop then relies on close).
         }
