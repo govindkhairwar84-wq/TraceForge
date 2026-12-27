@@ -27,6 +27,14 @@ public class TraceVpnService extends VpnService {
     private Thread pumpThread;
     private PacketPump pump;
     private volatile boolean running = false;
+    /**
+     * True from establish() until the pump thread has really exited.
+     * MainActivity reads this so the button reflects the service's
+     * actual state instead of a local bool: on device, after stop
+     * the UI showed "Start VPN" while the system key icon (live
+     * tunnel) was still present.
+     */
+    public static volatile boolean pumpRunning = false;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -97,6 +105,7 @@ public class TraceVpnService extends VpnService {
                 stopSelf();
                 return;
             }
+            pumpRunning = true;
             java.util.Set<String> hosts = new java.util.HashSet<>();
             if (allowedHostsCsv != null) {
                 for (String h : allowedHostsCsv.split(",")) {
@@ -116,6 +125,7 @@ public class TraceVpnService extends VpnService {
                 if (tun != null) tun.close();
             } catch (Exception ignored) {
             }
+            pumpRunning = false;
         }
     }
 
@@ -147,6 +157,21 @@ public class TraceVpnService extends VpnService {
         try {
             if (fd != null) fd.close();
         } catch (Exception ignored) {
+        }
+        // Interrupt + bounded join (ToyVpn/PCAPdroid both wait for
+        // their loop threads): if the reader is still alive after
+        // this, the tunnel is not really down yet no matter what
+        // the UI shows — pumpRunning stays true in that case.
+        Thread t = pumpThread;
+        if (t != null && t != Thread.currentThread()) {
+            t.interrupt();
+            try {
+                t.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            Log.i("TraceVpnService",
+                "pump thread alive after stop join: " + t.isAlive());
         }
     }
 }

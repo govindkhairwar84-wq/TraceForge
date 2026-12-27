@@ -510,12 +510,16 @@ public class MainActivity extends AppCompatActivity {
 
     private void refreshVpnButton() {
         if (vpnBtn == null) return;
-        vpnBtn.setText(vpnOn ? "Stop VPN capture"
+        // Reflect the service's real state, not just our local bool:
+        // after stop, the pump may still be exiting (system key icon
+        // still shown) — the button must keep saying Stop until then.
+        boolean actuallyOn = vpnOn || TraceVpnService.pumpRunning;
+        vpnBtn.setText(actuallyOn ? "Stop VPN capture"
             : "Start VPN — experimental, may break internet");
     }
 
     private void toggleVpn() {
-        if (vpnOn) {
+        if (vpnOn || TraceVpnService.pumpRunning) {
             stopVpnService();
             return;
         }
@@ -569,6 +573,14 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Coming back to the app: sync the button with whether the
+        // pump thread has actually exited since we last looked.
+        refreshVpnButton();
+    }
+
     private void stopVpnService() {
         stopService(new Intent(this, TraceVpnService.class));
         vpnOn = false;
@@ -576,7 +588,10 @@ public class MainActivity extends AppCompatActivity {
         runPy(() -> Python.getInstance().getModule("cassetteagent")
             .callAttr("stop_live_proxy").toString());
         refreshStatusCard(false);
-        showResult("VPN stopped. Traffic is direct again.");
+        showResult(TraceVpnService.pumpRunning
+            ? "VPN stop requested — pump still exiting. The key icon "
+              + "stays until it finishes; check back in a few seconds."
+            : "VPN stopped. Traffic is direct again.");
     }
 
     private void startVpnService() {
