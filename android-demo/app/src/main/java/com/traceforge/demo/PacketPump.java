@@ -215,7 +215,7 @@ public class PacketPump {
                             } catch (Exception e) {
                                 dnsServer = dstIp;
                             }
-                            forwardUdp(pkt, poff, plen, srcIp, sPort, dnsServer, 53, tunOut);
+                            forwardUdp(pkt, poff, plen, srcIp, sPort, dnsServer, 53, dstIp, tunOut);
                         }
                         return;
                     }
@@ -475,9 +475,10 @@ public class PacketPump {
 
     private void forwardUdp(byte[] pkt, int off, int len,
                             InetAddress srcIp, int srcPort,
-                            InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
+                            InetAddress dstIp, int dstPort,
+                            InetAddress origDstIp, FileOutputStream tunOut) {
         String key = srcIp.getHostAddress() + ":" + srcPort
-            + "->" + dstIp.getHostAddress() + ":" + dstPort + "/udp";
+            + "->" + origDstIp.getHostAddress() + ":53/udp";
         DatagramSocket ds = udpSockets.get(key);
         if (ds == null) {
             try {
@@ -491,7 +492,7 @@ public class PacketPump {
                 ds.setSoTimeout(30000);
                 udpSockets.put(key, ds);
                 final DatagramSocket sockRef = ds;
-                Thread t = new Thread(() -> udpReplyLoop(key, sockRef, srcIp, srcPort, dstIp, dstPort, tunOut), "tf-udp-reply");
+                Thread t = new Thread(() -> udpReplyLoop(key, sockRef, srcIp, srcPort, origDstIp, dstPort, tunOut), "tf-udp-reply");
                 t.setDaemon(true);
                 t.start();
             } catch (IOException e) {
