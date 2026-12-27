@@ -1,6 +1,7 @@
 package com.traceforge.demo;
 
 import android.net.VpnService;
+import android.system.Os;
 import java.io.BufferedInputStream;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
@@ -73,6 +74,8 @@ public class PacketPump {
     private volatile boolean stopped = false;
     /** TUN read side, kept so stop() can close it and unblock read(). */
     private volatile InputStream tunIn;
+    /** TUN write side, closed by stop() alongside tunIn. */
+    private volatile FileOutputStream tunOutStream;
     private volatile long forwardedBytes = 0;
     private volatile int droppedPackets = 0;
 
@@ -121,13 +124,19 @@ public class PacketPump {
     public void stop() {
         running = false;
         stopped = true;
-        // Closing the TUN input stream is what reliably unblocks the
-        // pump thread parked in read(); closing only the
-        // ParcelFileDescriptor from another thread does not. Other
-        // VPN apps (e.g. Orbot) close their FileInputStream the same way.
+        // The read loop polls a non-blocking fd and sees `stopped`
+        // within ~10ms (see run()). Closing the streams here too is
+        // belt-and-braces: note a FileInputStream built from a
+        // FileDescriptor is not the fd owner in libcore, so its
+        // close() neither closes the raw fd nor signals a blocked
+        // read — polling is the mechanism that actually exits.
         InputStream in = tunIn;
         if (in != null) {
             try { in.close(); } catch (Exception ignored) {}
+        }
+        FileOutputStream out = tunOutStream;
+        if (out != null) {
+            try { out.close(); } catch (Exception ignored) {}
         }
         for (Flow f : flows.values()) {
             f.closeQuietly();
@@ -138,6 +147,44 @@ public class PacketPump {
         }
         udpSockets.clear();
         pool.shutdownNow();
+    }
+
+    /** True if t (or a cause) is an EAGAIN from a non-blocking fd. */
+    private static boolean isEagain(Throwable t) {
+        while (t != null) {
+            String m = t.getMessage();
+            if (m != null && m.contains("EAGAIN")) return true;
+            t = t.getCause();
+        }
+        return false;
+    }
+
+    private static void sleepQuietly(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Write one IP packet to the TUN. The fd is non-blocking (see
+     * run()), so a full kernel queue yields EAGAIN instead of
+     * blocking: retry briefly instead of losing the packet.
+     */
+    private void writeTunPacket(FileOutputStream out, byte[] packet)
+            throws IOException {
+        synchronized (out) {
+            for (int attempt = 0; attempt < 100; attempt++) {
+                try {
+                    out.write(packet);
+                    out.flush();
+                    return;
+                } catch (IOException e) {
+                    if (stopped || !isEagain(e)) throw e;
+                    sleepQuietly(5);
+                }
+            }
+            throw new IOException("TUN write: EAGAIN after retries");
+        }
     }
 
     private static final class Flow {
@@ -181,28 +228,55 @@ public class PacketPump {
     public void run(FileDescriptor tunFd, FileOutputStream tunOut) {
         InputStream in = new FileInputStream(tunFd);
         tunIn = in;
+        tunOutStream = tunOut;
+        // Non-blocking TUN fd + poll loop. Closing our FileInputStream
+        // cannot unblock a thread parked in read(): streams built
+        // from a FileDescriptor are not fd owners in libcore, so
+        // close() never calls closeAndSignalBlockedThreads, and
+        // Os.close(fd) from stop()'s thread likewise cannot wake a
+        // tun read (the syscall keeps its own file reference, so the
+        // TUN stayed alive and black-holed traffic after stop).
+        // With O_NONBLOCK the read spins on EAGAIN and notices
+        // `stopped` within ~10ms; the reader then exits and the
+        // service closing the ParcelFileDescriptor tears the TUN down.
+        try {
+            Os.setNonblocking(tunFd, true);
+        } catch (Exception ignored) {
+            // Fall back to blocking reads (stop then relies on close).
+        }
         if (stopped) {
             // stop() raced ahead of run(): do not enter the read loop
             // on an already-closed tunnel.
-            try { in.close(); } catch (Exception ignored) {}
+            stop();
             tunIn = null;
+            tunOutStream = null;
             return;
         }
         running = true;
         byte[] buf = new byte[MAX_PACKET];
         try {
-            while (running) {
-                int n = in.read(buf);
+            while (!stopped) {
+                int n;
+                try {
+                    n = in.read(buf);
+                } catch (IOException e) {
+                    if (stopped) break;
+                    if (isEagain(e)) {
+                        sleepQuietly(10);
+                        continue;
+                    }
+                    break;
+                }
                 if (n < 0) break;
+                if (n == 0) { sleepQuietly(10); continue; }
                 if (n < 20) { droppedPackets++; continue; }
                 handlePacket(buf, n, tunOut);
             }
-        } catch (IOException ignored) {
-            // TUN closed by onRevoke/stop: exit quietly.
         } finally {
             running = false;
             stop();
             tunIn = null;
+            tunOutStream = null;
         }
     }
 
@@ -546,10 +620,7 @@ public class PacketPump {
                 // asked (origDstIp), even though we forwarded to 8.8.8.8.
                 byte[] packet = buildUdpPacket(srcIp, srcPort, origDstIp, origDstPort,
                     reply.getData(), reply.getOffset(), reply.getLength());
-                synchronized (tunOut) {
-                    tunOut.write(packet);
-                    tunOut.flush();
-                }
+                writeTunPacket(tunOut, packet);
                 forwardedBytes += reply.getLength();
             } catch (IOException e) {
                 break;
@@ -660,10 +731,7 @@ public class PacketPump {
                     }
                     byte[] packet = buildTcpPacket(flow, flow.serverSeq, ackNow,
                         buf, offset, chunk);
-                    synchronized (tunOut) {
-                        tunOut.write(packet);
-                        tunOut.flush();
-                    }
+                    writeTunPacket(tunOut, packet);
                     flow.serverSeq += chunk;
                     forwardedBytes += chunk;
                     offset += chunk;
@@ -676,10 +744,7 @@ public class PacketPump {
                         new byte[0], 0, 0, FIN | ACK);
                     flow.serverSeq += 1;
                     flow.finSent = true;
-                    synchronized (tunOut) {
-                        tunOut.write(finPkt);
-                        tunOut.flush();
-                    }
+                    writeTunPacket(tunOut, finPkt);
                 }
             }
         } catch (IOException ignored) {
@@ -705,10 +770,7 @@ public class PacketPump {
     private void sendSynAck(Flow flow, int clientSynSeq, FileOutputStream tunOut) {
         try {
             byte[] pkt = buildTcpPacket(flow, SERVER_ISN, clientSynSeq + 1, new byte[0], 0, 0, 0x12);
-            synchronized (tunOut) {
-                tunOut.write(pkt);
-                tunOut.flush();
-            }
+            writeTunPacket(tunOut, pkt);
         } catch (IOException ignored) {}
     }
 
@@ -719,10 +781,7 @@ public class PacketPump {
         try {
             Flow tmp = new Flow("rst", clientIp, clientPort, serverIp, serverPort, new Socket());
             byte[] pkt = buildTcpPacket(tmp, 0, clientSeq + 1, new byte[0], 0, 0, 0x14);
-            synchronized (tunOut) {
-                tunOut.write(pkt);
-                tunOut.flush();
-            }
+            writeTunPacket(tunOut, pkt);
         } catch (Exception ignored) {}
     }
 
