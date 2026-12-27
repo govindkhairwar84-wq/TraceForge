@@ -53,6 +53,8 @@ public class PacketPump {
     private static final String TAG = "tf-pump";
     /** Result of the O_NONBLOCK fcntl attempt; shown by the stop watchdog. */
     public static volatile boolean nonblockingOk = false;
+    /** Set when the TUN read loop has actually exited (diagnostics). */
+    public static volatile boolean readLoopExited = false;
     private static final int MAX_PACKET = 65535;
     private static final String PROXY_HOST = "127.0.0.1";
     private static final int PROXY_PORT = 18081;
@@ -256,6 +258,7 @@ public class PacketPump {
         InputStream in = new FileInputStream(tunFd);
         tunIn = in;
         tunOutStream = tunOut;
+        readLoopExited = false;
         // Non-blocking TUN fd + poll loop. Closing our FileInputStream
         // cannot unblock a thread parked in read(): streams built
         // from a FileDescriptor are not fd owners in libcore, so
@@ -296,6 +299,7 @@ public class PacketPump {
                 handlePacket(buf, n, tunOut);
             }
         } finally {
+            readLoopExited = true;
             Log.i(TAG, "TUN read loop exiting");
             running = false;
             stop();

@@ -579,6 +579,17 @@ public class MainActivity extends AppCompatActivity {
         // Coming back to the app: sync the button with whether the
         // pump thread has actually exited since we last looked.
         refreshVpnButton();
+        // Show stop diagnostics persisted by the service (survives
+        // the watchdog process kill), then clear them.
+        try {
+            android.content.SharedPreferences p =
+                getSharedPreferences("tfdebug", MODE_PRIVATE);
+            String events = p.getString("events", "");
+            if (!events.isEmpty()) {
+                p.edit().remove("events").apply();
+                showResult("Last stop diagnostics:\n" + events);
+            }
+        } catch (Exception ignored) {}
     }
 
     private void stopVpnService() {
@@ -609,15 +620,16 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
                 showResult("Pump still alive 5s after stop "
-                    + "(nonblocking=" + PacketPump.nonblockingOk + ", "
-                    + TraceVpnService.lastStopInfo + "). Restarting "
+                    + "(nonblocking=" + PacketPump.nonblockingOk
+                    + ", readLoopExited=" + PacketPump.readLoopExited
+                    + ", " + TraceVpnService.lastStopInfo + "). Restarting "
                     + "the app process so the tunnel dies — reopen "
                     + "the app afterwards.");
                 new android.os.Handler(android.os.Looper.getMainLooper())
                     .postDelayed(
                         () -> android.os.Process.killProcess(
                             android.os.Process.myPid()),
-                        3000);
+                        8000);
             }, 5000);
     }
 

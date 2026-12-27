@@ -40,6 +40,7 @@ public class TraceVpnService extends VpnService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        dbg("onStartCommand intent=" + (intent == null ? "null" : "set"));
         startForegroundWithNotification();
         if (intent == null) {
             // System restarted us after a kill with no command intent.
@@ -108,6 +109,7 @@ public class TraceVpnService extends VpnService {
                 return;
             }
             pumpRunning = true;
+            dbg("establish ok");
             java.util.Set<String> hosts = new java.util.HashSet<>();
             if (allowedHostsCsv != null) {
                 for (String h : allowedHostsCsv.split(",")) {
@@ -139,8 +141,25 @@ public class TraceVpnService extends VpnService {
 
     @Override
     public void onDestroy() {
+        dbg("onDestroy");
         shutdownPump();
         super.onDestroy();
+    }
+
+    /**
+     * Persist a timestamped breadcrumb so the next app launch can
+     * show exactly how far stop got (logcat of this app is not
+     * readable from outside on the test device). MainActivity
+     * displays and clears these in onResume.
+     */
+    private void dbg(String event) {
+        try {
+            android.content.SharedPreferences p =
+                getSharedPreferences("tfdebug", MODE_PRIVATE);
+            String prev = p.getString("events", "");
+            String line = System.currentTimeMillis() + " " + event + "\n";
+            p.edit().putString("events", line + prev).apply();
+        } catch (Exception ignored) {}
     }
 
     /**
@@ -152,6 +171,7 @@ public class TraceVpnService extends VpnService {
      */
     private void shutdownPump() {
         Log.i("TraceVpnService", "shutdownPump: stopping pump, closing TUN");
+        dbg("shutdownPump start");
         running = false;
         if (pump != null) pump.stop();
         ParcelFileDescriptor fd = tun;
@@ -175,8 +195,12 @@ public class TraceVpnService extends VpnService {
             Log.i("TraceVpnService",
                 "pump thread alive after stop join: " + t.isAlive());
             lastStopInfo = "pumpAliveAfterJoin=" + t.isAlive();
+            dbg("join done alive=" + t.isAlive()
+                + " readLoopExited=" + PacketPump.readLoopExited
+                + " nonblocking=" + PacketPump.nonblockingOk);
         } else {
             lastStopInfo = "noPumpThreadToJoin";
+            dbg("no thread to join");
         }
     }
 }
