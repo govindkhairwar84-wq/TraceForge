@@ -48,13 +48,13 @@ public class TraceVpnService extends VpnService {
     public static volatile String lastStopInfo = "";
 
     @Override
-    @Override
     public void onCreate() {
         super.onCreate();
         instance = this;
         dbg("onCreate");
     }
 
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         dbg("onStartCommand intent=" + (intent == null ? "null" : "set"));
         startForegroundWithNotification();
@@ -152,13 +152,12 @@ public class TraceVpnService extends VpnService {
     /**
      * Direct shutdown entry point for the UI (same process),
      * bypassing stopService()/onDestroy delivery entirely:
-     * revoke the VPN, stop the pump, close the TUN, stopSelf —
+     * stop the pump, close the TUN, stopSelf —
      * all on a background thread so the UI never blocks on join.
      */
     public void shutdownNow() {
         dbg("shutdownNow from UI");
         new Thread(() -> {
-            try { revoke(); } catch (Exception ignored) {}
             shutdownPump();
             stopSelf();
         }, "tf-stop").start();
