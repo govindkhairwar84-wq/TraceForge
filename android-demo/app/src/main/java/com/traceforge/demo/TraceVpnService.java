@@ -26,6 +26,15 @@ public class TraceVpnService extends VpnService {
     private ParcelFileDescriptor tun;
     private Thread pumpThread;
     private PacketPump pump;
+    /**
+     * Live instance (same process as the UI). MainActivity calls
+     * shutdownNow() on it directly: on the test device, stopService()
+     * never delivered onDestroy (proven by breadcrumbs: onStart +
+     * establish present, onDestroy/shutdownPump absent), so relying
+     * on the framework to destroy us left the tunnel up forever.
+     */
+    public static volatile TraceVpnService instance;
+
     private volatile boolean running = false;
     /**
      * True from establish() until the pump thread has really exited.
@@ -39,6 +48,13 @@ public class TraceVpnService extends VpnService {
     public static volatile String lastStopInfo = "";
 
     @Override
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        dbg("onCreate");
+    }
+
     public int onStartCommand(Intent intent, int flags, int startId) {
         dbg("onStartCommand intent=" + (intent == null ? "null" : "set"));
         startForegroundWithNotification();
@@ -133,8 +149,24 @@ public class TraceVpnService extends VpnService {
         }
     }
 
+    /**
+     * Direct shutdown entry point for the UI (same process),
+     * bypassing stopService()/onDestroy delivery entirely:
+     * revoke the VPN, stop the pump, close the TUN, stopSelf —
+     * all on a background thread so the UI never blocks on join.
+     */
+    public void shutdownNow() {
+        dbg("shutdownNow from UI");
+        new Thread(() -> {
+            try { revoke(); } catch (Exception ignored) {}
+            shutdownPump();
+            stopSelf();
+        }, "tf-stop").start();
+    }
+
     @Override
     public void onRevoke() {
+        dbg("onRevoke");
         shutdownPump();
         stopSelf();
     }
@@ -142,6 +174,7 @@ public class TraceVpnService extends VpnService {
     @Override
     public void onDestroy() {
         dbg("onDestroy");
+        if (instance == this) instance = null;
         shutdownPump();
         super.onDestroy();
     }

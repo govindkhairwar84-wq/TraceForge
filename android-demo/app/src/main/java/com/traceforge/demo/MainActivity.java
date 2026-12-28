@@ -594,6 +594,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void stopVpnService() {
         stopService(new Intent(this, TraceVpnService.class));
+        // stopService() alone never delivered onDestroy on the test
+        // device (breadcrumbs proved it), so also shut the service
+        // down directly in-process (same process, no IPC needed).
+        TraceVpnService svc = TraceVpnService.instance;
+        if (svc != null) svc.shutdownNow();
         vpnOn = false;
         refreshVpnButton();
         runPy(() -> Python.getInstance().getModule("cassetteagent")
