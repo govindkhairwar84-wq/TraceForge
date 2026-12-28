@@ -226,6 +226,10 @@ public class PacketPump {
         final OutputStream toNet;
         /** Next client byte we expect (unsigned via int overflow). */
         int clientSeq;
+        /** Client's SYN sequence number; SYN-ACK goes out only after upstream is ready. */
+        int clientSynSeq;
+        /** In-order client FIN seen (applied to upstream once connected). */
+        boolean finReceived = false;
         /** Next server byte we will send. SYN consumes SERVER_ISN, so data starts at +1. */
         int serverSeq = SERVER_ISN + 1;
         /** Client advertised window (bytes), updated per packet. */
@@ -386,10 +390,16 @@ public class PacketPump {
                     return; // connect already in flight for this tuple
                 }
                 final String fkey = key;
+                // SYN-ACK is deliberately NOT sent here: it goes out
+                // from the connect thread once the upstream (or the
+                // proxy CONNECT) is actually ready, so a client that
+                // completes the handshake always has a live upstream
+                // behind it, and failures get RST instead of a hang.
+                final int synSeq = syn ? seq : seq - 1;
                 pool.execute(() -> {
                     Flow opened = null;
                     try {
-                        opened = openFlow(fkey, srcIp, srcPort, dstIp, dstPort, tunOut);
+                        opened = openFlow(fkey, srcIp, srcPort, dstIp, dstPort, synSeq, tunOut);
                     } catch (Exception ignored) {
                         opened = null;
                     } finally {
@@ -398,64 +408,97 @@ public class PacketPump {
                     if (opened == null) {
                         sendRst(srcIp, srcPort, dstIp, dstPort, seq, tunOut);
                         droppedPackets++;
-                        return;
-                    }
-                    synchronized (opened) {
-                        if (!opened.synAckSent) {
-                            opened.clientSeq = seq;
-                            sendSynAck(opened, seq, tunOut);
-                            opened.synAckSent = true;
-                        }
                     }
                 });
                 return;
             } else if (syn) {
                 // Retransmitted SYN (our SYN-ACK may have been lost):
-                // answer again so the client can complete the handshake.
+                // answer again — but only if the upstream is already
+                // live. While connect is still in flight the SYN-ACK
+                // goes out from the connect thread once ready.
                 synchronized (flow) {
-                    sendSynAck(flow, seq, tunOut);
-                    flow.synAckSent = true;
+                    if (flow.synAckSent) {
+                        sendSynAck(flow, seq, tunOut);
+                    }
                 }
                 return;
             }
             // Remember the client's advertised window for replies.
             flow.clientWindow = clientWindow;
-            // ACK number for replies = next client byte expected:
-            // after SYN (consumes 1) it is seq+1, after data it is
-            // seq+payloadLen. Keep it monotonic: never go backwards.
-            int expected = seq + (payloadLen > 0 ? payloadLen : (syn ? 1 : 0));
-            if (flow.clientSeq == 0 || seqAfter(expected, flow.clientSeq)) {
-                flow.clientSeq = expected;
-            }
             // Pure ACK from the client (handshake completion / window
             // update): nothing to forward upstream.
-            if (payloadLen == 0 && !syn && !fin) {
+            if (payloadLen == 0 && !fin) {
                 return;
             }
 
             if (payloadLen > 0) {
-                byte[] copy = new byte[payloadLen];
-                System.arraycopy(pkt, payloadOff, copy, 0, payloadLen);
-                synchronized (flow) {
-                    if (!flow.ready) {
-                        // CONNECT handshake still in flight: buffer, do not
-                        // write TLS/plain bytes to the proxy yet (that
-                        // would corrupt the handshake and lose the bytes).
-                        flow.pending.add(copy);
-                    } else {
-                        flow.toNet.write(copy);
-                        flow.toNet.flush();
-                        forwardedBytes += copy.length;
+                // Gate bytes on sequence space before they go upstream:
+                // only bytes at/after the next expected byte are
+                // forwarded. Retransmitted prefixes are trimmed or
+                // dropped (duplicates corrupting TLS/HTTP was the main
+                // HTTPS failure), and future out-of-order segments are
+                // dropped — the dup-ACK below triggers fast retransmit
+                // of the missing segment, which the client kernel then
+                // resends in order.
+                int overlap = flow.clientSeq - seq;
+                int writeOff = 0;
+                int writeLen = payloadLen;
+                if (overlap >= payloadLen) {
+                    writeLen = 0; // fully duplicate segment
+                } else if (overlap > 0) {
+                    writeOff = overlap; // trim already-received prefix
+                    writeLen = payloadLen - overlap;
+                } else if (overlap < 0) {
+                    writeLen = 0; // gap ahead: drop, dup-ACK will repair
+                }
+                if (writeLen > 0) {
+                    byte[] copy = new byte[writeLen];
+                    System.arraycopy(pkt, payloadOff + writeOff, copy, 0, writeLen);
+                    synchronized (flow) {
+                        if (!flow.ready) {
+                            // CONNECT handshake still in flight: buffer, do not
+                            // write TLS/plain bytes to the proxy yet (that
+                            // would corrupt the handshake and lose the bytes).
+                            flow.pending.add(copy);
+                        } else {
+                            flow.toNet.write(copy);
+                            flow.toNet.flush();
+                            forwardedBytes += copy.length;
+                        }
                     }
+                    flow.clientSeq += writeLen;
                 }
             }
             if (fin) {
-                try { flow.sock.shutdownOutput(); } catch (Exception ignored) {}
-                // FIN consumes 1 sequence number: advance so later
-                // ACK numbers in replies stay consistent.
-                int finExpected = seq + payloadLen + 1;
-                if (seqAfter(finExpected, flow.clientSeq)) {
-                    flow.clientSeq = finExpected;
+                int finSeq = seq + payloadLen;
+                if (finSeq == flow.clientSeq) {
+                    // In-order FIN: half-close upstream (applied again
+                    // after connect if it arrived early) and let FIN
+                    // consume one sequence number for ACK consistency.
+                    flow.finReceived = true;
+                    try { flow.sock.shutdownOutput(); } catch (Exception ignored) {}
+                    flow.clientSeq = finSeq + 1;
+                }
+                // else: FIN ahead of a gap (until retransmit arrives
+                // in-order) or retransmit of an already-acked FIN.
+            }
+            // Standalone ACK for received client bytes (including
+            // duplicate/gap segments): without it the client timer
+            // retransmits, and those duplicates used to corrupt the
+            // upstream stream. Only after SYN-ACK actually went out.
+            {
+                int ackSeq;
+                int ackNum;
+                boolean sendAck;
+                synchronized (flow) {
+                    ackSeq = flow.serverSeq;
+                    ackNum = flow.clientSeq;
+                    sendAck = flow.synAckSent;
+                }
+                if (sendAck) {
+                    byte[] ackPkt = buildTcpPacket(flow, ackSeq, ackNum,
+                        new byte[0], 0, 0, ACK);
+                    writeTunPacket(tunOut, ackPkt);
                 }
             }
         } catch (Exception e) {
@@ -469,9 +512,10 @@ public class PacketPump {
     }
 
     private Flow openFlow(String key, InetAddress srcIp, int srcPort,
-                          InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
+                          InetAddress dstIp, int dstPort, int clientSynSeq,
+                          FileOutputStream tunOut) {
         if (shouldIntercept(dstIp, dstPort)) {
-            return openProxiedFlow(key, srcIp, srcPort, dstIp, dstPort, tunOut);
+            return openProxiedFlow(key, srcIp, srcPort, dstIp, dstPort, clientSynSeq, tunOut);
         }
         Socket sock = new Socket();
         final Flow flow;
@@ -488,6 +532,8 @@ public class PacketPump {
         synchronized (flow) {
             flow.ready = false;
             flow.connecting = true;
+            flow.clientSynSeq = clientSynSeq;
+            flow.clientSeq = clientSynSeq + 1;
         }
         flows.put(key, flow);
         pool.execute(() -> {
@@ -504,6 +550,15 @@ public class PacketPump {
                     flow.toNet.flush();
                     flow.ready = true;
                     flow.connecting = false;
+                    if (flow.finReceived) {
+                        try { sock.shutdownOutput(); } catch (Exception ignored) {}
+                    }
+                    // Upstream is live now — complete the client's
+                    // handshake (and only now).
+                    if (!flow.synAckSent) {
+                        sendSynAck(flow, flow.clientSynSeq, tunOut);
+                        flow.synAckSent = true;
+                    }
                 }
                 ok = true;
                 flow.reader = new Thread(() -> readerLoop(flow, tunOut), "tf-reader");
@@ -515,6 +570,10 @@ public class PacketPump {
                 if (!ok) {
                     flows.remove(key, flow);
                     flow.closeQuietly();
+                    // Fail fast: client never got a SYN-ACK, RST it.
+                    sendRst(flow.clientIp, flow.clientPort,
+                        flow.serverIp, flow.serverPort,
+                        flow.clientSynSeq, tunOut);
                 }
             }
         });
@@ -532,7 +591,8 @@ public class PacketPump {
      * desktop mitmproxy path. Fails closed if the proxy is down.
      */
     private Flow openProxiedFlow(String key, InetAddress srcIp, int srcPort,
-                                 InetAddress dstIp, int dstPort, FileOutputStream tunOut) {
+                                 InetAddress dstIp, int dstPort, int clientSynSeq,
+                                 FileOutputStream tunOut) {
         Socket sock = new Socket();
         final Flow flow;
         try {
@@ -548,6 +608,8 @@ public class PacketPump {
         }
         synchronized (flow) {
             flow.ready = false;
+            flow.clientSynSeq = clientSynSeq;
+            flow.clientSeq = clientSynSeq + 1;
         }
         flows.put(key, flow);
         pool.execute(() -> {
@@ -578,6 +640,15 @@ public class PacketPump {
                     flow.pending.clear();
                     flow.toNet.flush();
                     flow.ready = true;
+                    if (flow.finReceived) {
+                        try { sock.shutdownOutput(); } catch (Exception ignored) {}
+                    }
+                    // Proxy tunnel is live now — complete the
+                    // client's handshake (and only now).
+                    if (!flow.synAckSent) {
+                        sendSynAck(flow, flow.clientSynSeq, tunOut);
+                        flow.synAckSent = true;
+                    }
                 }
                 ok = true;
                 flow.reader = new Thread(() -> readerLoop(flow, tunOut, in), "tf-reader-proxy");
@@ -589,6 +660,10 @@ public class PacketPump {
                 if (!ok) {
                     flows.remove(key, flow);
                     flow.closeQuietly();
+                    // Fail fast: client never got a SYN-ACK, RST it.
+                    sendRst(flow.clientIp, flow.clientPort,
+                        flow.serverIp, flow.serverPort,
+                        flow.clientSynSeq, tunOut);
                 }
             }
         });
