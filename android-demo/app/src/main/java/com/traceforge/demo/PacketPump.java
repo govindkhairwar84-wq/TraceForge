@@ -145,6 +145,7 @@ public class PacketPump {
             try { out.close(); } catch (Exception ignored) {}
         }
         for (Flow f : flows.values()) {
+            synchronized (f) { f.closed = true; f.notifyAll(); }
             f.closeQuietly();
         }
         flows.clear();
@@ -234,6 +235,10 @@ public class PacketPump {
         int serverSeq = SERVER_ISN + 1;
         /** Client advertised window (bytes), updated per packet. */
         int clientWindow = 65535;
+        /** Highest server byte acked by the client (starts at first data seq). */
+        int clientAck = SERVER_ISN + 1;
+        /** Set when the flow is dead; wakes a reader waiting on window. */
+        boolean closed = false;
         boolean finSent = false;
         final List<byte[]> pending = new ArrayList<>(); // bytes held until upstream ready
         boolean ready = true; // false while connect/CONNECT is in flight
@@ -357,6 +362,7 @@ public class PacketPump {
             int srcPort = u16(pkt, tcpOff);
             int dstPort = u16(pkt, tcpOff + 2);
             int seq = read32(pkt, tcpOff + 4);
+            int ackNum = read32(pkt, tcpOff + 8);
             int clientWindow = u16(pkt, tcpOff + 14);
             int dataOff = ((pkt[tcpOff + 12] & 0xF0) >>> 4) * 4;
             if (dataOff < 20) { droppedPackets++; return; }
@@ -374,7 +380,10 @@ public class PacketPump {
 
             if (rst) {
                 Flow f = flows.remove(key);
-                if (f != null) f.closeQuietly();
+                if (f != null) {
+                    synchronized (f) { f.closed = true; f.notifyAll(); }
+                    f.closeQuietly();
+                }
                 return;
             }
 
@@ -423,8 +432,16 @@ public class PacketPump {
                 }
                 return;
             }
-            // Remember the client's advertised window for replies.
+            // Remember the client's advertised window and how many of
+            // our server bytes it has acked; wake the reader thread
+            // if it is waiting on window (see readerLoop).
             flow.clientWindow = clientWindow;
+            synchronized (flow) {
+                if (seqAfter(ackNum, flow.clientAck)) {
+                    flow.clientAck = ackNum;
+                }
+                flow.notifyAll();
+            }
             // Pure ACK from the client (handshake completion / window
             // update): nothing to forward upstream.
             if (payloadLen == 0 && !fin) {
@@ -826,19 +843,49 @@ public class PacketPump {
                 // Split into MSS-sized segments so IP total stays under
                 // the usual ~1500-byte TUN MTU (never one giant packet).
                 int offset = 0;
-                while (offset < n) {
-                    int chunk = Math.min(MAX_TCP_PAYLOAD, n - offset);
+                boolean aborted = false;
+                while (offset < n && !aborted) {
+                    int chunk = 0;
                     int ackNow;
+                    int seqNow;
                     synchronized (flow) {
+                        // Respect the client's advertised window: never
+                        // send beyond what it has room for, or its kernel
+                        // silently drops the segment and (with no
+                        // retransmit buffer) the stream stalls — the
+                        // classic HTTPS-hang symptom. Our SYN-ACK carries
+                        // no window-scale option, so the client's window
+                        // field is the raw byte count. handlePacket
+                        // notifyAll()s on every ACK/window update.
+                        while (!stopped && !flow.closed) {
+                            int inFlight = flow.serverSeq - flow.clientAck;
+                            int avail = flow.clientWindow - inFlight;
+                            if (avail > 0) {
+                                chunk = Math.min(MAX_TCP_PAYLOAD,
+                                    Math.min(n - offset, avail));
+                                break;
+                            }
+                            try { flow.wait(50); } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                        }
+                        if (stopped || flow.closed) {
+                            aborted = true;
+                        }
                         ackNow = flow.clientSeq;
+                        seqNow = flow.serverSeq;
                     }
-                    byte[] packet = buildTcpPacket(flow, flow.serverSeq, ackNow,
+                    if (aborted) break;
+                    byte[] packet = buildTcpPacket(flow, seqNow, ackNow,
                         buf, offset, chunk);
                     writeTunPacket(tunOut, packet);
-                    flow.serverSeq += chunk;
+                    synchronized (flow) {
+                        flow.serverSeq += chunk;
+                    }
                     forwardedBytes += chunk;
                     offset += chunk;
                 }
+                if (aborted) return;
             }
             // Upstream EOF: send FIN+ACK so the client sees a clean close.
             synchronized (flow) {
@@ -853,6 +900,7 @@ public class PacketPump {
         } catch (IOException ignored) {
             // peer closed: fall through, remove flow below
         } finally {
+            synchronized (flow) { flow.closed = true; flow.notifyAll(); }
             flows.remove(flow.key, flow);
             flow.closeQuietly();
         }
@@ -932,8 +980,8 @@ public class PacketPump {
         pkt[t + 11] = (byte) ack;
         pkt[t + 12] = 0x50;       // data offset = 5 words
         pkt[t + 13] = (byte) tcpFlags; // PSH+ACK data, SYN+ACK (0x12), RST+ACK (0x14)
-        int win = flow.clientWindow & 0xFFFF;
-        pkt[t + 14] = (byte) (win >>> 8); // advertised window (client's)
+        int win = 65535; // our advertised receive window (no scale option is ever sent)
+        pkt[t + 14] = (byte) (win >>> 8); // advertised window (ours)
         pkt[t + 15] = (byte) win;
         System.arraycopy(data, off, pkt, t + 20, len);
         int tcpChk = tcpChecksum(src, dst, pkt, t, tcpLen);
