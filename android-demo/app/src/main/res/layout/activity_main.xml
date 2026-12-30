@@ -46,7 +46,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Inspect .wal files offline · v0.49"
+                android:text="Inspect .wal files offline · v0.50"
                 android:textColor="#C8E6C9"
                 android:textSize="13sp" />
 
@@ -347,6 +347,17 @@
                 android:text="File inspect works without VPN. VPN is only for live capture."
                 android:textColor="@color/tf_text_secondary"
                 android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/hostInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="Host to record (e.g. example.com, api.example.com, *)"
+                android:inputType="textUri"
+                android:maxLines="1"
+                android:text="example.com"
+                android:textSize="14sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"

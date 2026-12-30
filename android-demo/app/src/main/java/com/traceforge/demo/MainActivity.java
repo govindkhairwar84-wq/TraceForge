@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
     private TextView output;
+    private EditText hostInput;
     private TextView statusTitle;
     private TextView statusSub;
     private View statusDot;
@@ -81,6 +82,7 @@ public class MainActivity extends AppCompatActivity {
         recentName = findViewById(R.id.recentName);
         recentMeta = findViewById(R.id.recentMeta);
         output.setMovementMethod(LinkMovementMethod.getInstance());
+        hostInput = findViewById(R.id.hostInput);
         android.widget.ImageButton copyBtn = findViewById(R.id.copyOutputBtn);
         copyBtn.setOnClickListener(v -> {
             android.content.ClipData clip = android.content.ClipData.newPlainText(
@@ -485,6 +487,13 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    /** Host(s) to record, comma-separated; typed in the LIVE CAPTURE box. */
+    private String allowedHostsCsv() {
+        String h = hostInput == null ? ""
+            : hostInput.getText().toString().trim();
+        return h.isEmpty() ? "example.com" : h;
+    }
+
     private void startLiveProxy() {
         new Thread(() -> {
             String result;
@@ -505,7 +514,7 @@ public class MainActivity extends AppCompatActivity {
                 rememberRecent(currentPath);
                 result = Python.getInstance().getModule("cassetteagent")
                     .callAttr("start_live_proxy", currentPath,
-                        conf.getAbsolutePath(), "example.com", 18081)
+                        conf.getAbsolutePath(), allowedHostsCsv(), 18081)
                     .toString();
             } catch (Exception e) {
                 result = "ERROR: " + e.getMessage();
@@ -685,7 +694,7 @@ public class MainActivity extends AppCompatActivity {
     private void startVpnService() {
         Intent i = new Intent(this, TraceVpnService.class);
         // Same allowlist the recorder uses, so pump and recorder agree.
-        i.putExtra("allowed_hosts", "example.com");
+        i.putExtra("allowed_hosts", allowedHostsCsv());
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             startForegroundService(i);
         } else {
@@ -693,7 +702,7 @@ public class MainActivity extends AppCompatActivity {
         }
         vpnOn = true;
         refreshVpnButton();
-        showResult("VPN started. HTTPS to example.com is recorded via "
+        showResult("VPN started. HTTPS to " + allowedHostsCsv() + " is recorded via "
             + "127.0.0.1:18081; DNS and other traffic go direct. "
             + "Open a site in the browser, then inspect live.wal.");
     }
