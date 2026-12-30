@@ -826,6 +826,12 @@ public class PacketPump {
         Socket sock = new Socket();
         final Flow flow;
         try {
+            // new Socket() has no native fd until bind/connect, and
+            // protect() on an fd-less socket always returns false
+            // (proven on device: every 443 flow died at protect).
+            // Bind first (port 0 = any free) so protect() sees a
+            // real descriptor, then protect, then connect.
+            sock.bind(new InetSocketAddress(0));
             if (!vpn.protect(sock)) {
                 dbgFlow("peek protect fail port=" + dstPort);
                 sock.close();
@@ -896,6 +902,7 @@ public class PacketPump {
         Socket sock = new Socket();
         final Flow flow;
         try {
+            sock.bind(new InetSocketAddress(0)); // fd first, see openPeekFlow
             if (!vpn.protect(sock)) {
                 sock.close();
                 return null;
@@ -1191,7 +1198,9 @@ public class PacketPump {
                             InetAddress serverIp, int serverPort,
                             int pktSeq, int ackNum, FileOutputStream tunOut) {
         try {
-            Flow tmp = new Flow("rst", clientIp, clientPort, serverIp, serverPort, new Socket());
+            Socket rs = new Socket();
+            rs.bind(new InetSocketAddress(0));
+            Flow tmp = new Flow("rst", clientIp, clientPort, serverIp, serverPort, rs);
             byte[] pkt = buildTcpPacket(tmp, pktSeq, ackNum, new byte[0], 0, 0, 0x14);
             writeTunPacket(tunOut, pkt);
         } catch (Exception ignored) {}
@@ -1202,7 +1211,9 @@ public class PacketPump {
                          InetAddress serverIp, int serverPort,
                          int clientSeq, FileOutputStream tunOut) {
         try {
-            Flow tmp = new Flow("rst", clientIp, clientPort, serverIp, serverPort, new Socket());
+            Socket rs = new Socket();
+            rs.bind(new InetSocketAddress(0));
+            Flow tmp = new Flow("rst", clientIp, clientPort, serverIp, serverPort, rs);
             byte[] pkt = buildTcpPacket(tmp, 0, clientSeq + 1, new byte[0], 0, 0, 0x14);
             writeTunPacket(tunOut, pkt);
         } catch (Exception ignored) {}
