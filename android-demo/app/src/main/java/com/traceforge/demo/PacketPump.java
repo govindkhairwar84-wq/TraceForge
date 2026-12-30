@@ -203,7 +203,7 @@ public class PacketPump {
     private void writeTunPacket(FileOutputStream out, byte[] packet)
             throws IOException {
         synchronized (out) {
-            for (int attempt = 0; attempt < 100; attempt++) {
+            for (int attempt = 0; attempt < 600; attempt++) {
                 try {
                     out.write(packet);
                     out.flush();
@@ -215,6 +215,24 @@ public class PacketPump {
             }
             throw new IOException("TUN write: EAGAIN after retries");
         }
+    }
+
+    /**
+     * Persist flow-level breadcrumbs (open ok/fail, reader exit
+     * reason) to the same tfdebug prefs the service uses.
+     * MainActivity shows service + flow events on next launch.
+     */
+    private void dbgFlow(String event) {
+        try {
+            android.content.SharedPreferences p = vpn.getSharedPreferences(
+                "tfdebug", android.content.Context.MODE_PRIVATE);
+            synchronized (PacketPump.class) {
+                String prev = p.getString("flowevents", "");
+                String combined = System.currentTimeMillis() + " " + event + "\n" + prev;
+                if (combined.length() > 6000) combined = combined.substring(0, 6000);
+                p.edit().putString("flowevents", combined).apply();
+            }
+        } catch (Exception ignored) {}
     }
 
     private static final class Flow {
@@ -578,10 +596,13 @@ public class PacketPump {
                     }
                 }
                 ok = true;
+                dbgFlow("direct open ok port=" + dstPort);
                 flow.reader = new Thread(() -> readerLoop(flow, tunOut), "tf-reader");
                 flow.reader.setDaemon(true);
                 flow.reader.start();
             } catch (Exception e) {
+                dbgFlow("direct open exc port=" + dstPort + " "
+                    + e.getClass().getSimpleName());
                 droppedPackets++;
             } finally {
                 if (!ok) {
@@ -668,10 +689,13 @@ public class PacketPump {
                     }
                 }
                 ok = true;
+                dbgFlow("proxy open ok port=" + dstPort);
                 flow.reader = new Thread(() -> readerLoop(flow, tunOut, in), "tf-reader-proxy");
                 flow.reader.setDaemon(true);
                 flow.reader.start();
             } catch (Exception e) {
+                dbgFlow("proxy open exc port=" + dstPort + " "
+                    + e.getClass().getSimpleName());
                 droppedPackets++;
             } finally {
                 if (!ok) {
@@ -888,6 +912,7 @@ public class PacketPump {
                 if (aborted) return;
             }
             // Upstream EOF: send FIN+ACK so the client sees a clean close.
+            dbgFlow("reader EOF port=" + flow.serverPort);
             synchronized (flow) {
                 if (!flow.finSent) {
                     byte[] finPkt = buildTcpPacket(flow, flow.serverSeq, flow.clientSeq,
@@ -897,8 +922,12 @@ public class PacketPump {
                     writeTunPacket(tunOut, finPkt);
                 }
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
             // peer closed: fall through, remove flow below
+            String msg = e.getMessage();
+            dbgFlow("reader exc port=" + flow.serverPort + " "
+                + e.getClass().getSimpleName()
+                + (msg == null ? "" : " " + msg.substring(0, Math.min(60, msg.length()))));
         } finally {
             synchronized (flow) { flow.closed = true; flow.notifyAll(); }
             flows.remove(flow.key, flow);

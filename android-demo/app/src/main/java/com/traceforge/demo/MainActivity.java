@@ -585,9 +585,11 @@ public class MainActivity extends AppCompatActivity {
             android.content.SharedPreferences p =
                 getSharedPreferences("tfdebug", MODE_PRIVATE);
             String events = p.getString("events", "");
-            if (!events.isEmpty()) {
-                p.edit().remove("events").apply();
-                showResult("Last stop diagnostics:\n" + events);
+            String fevents = p.getString("flowevents", "");
+            if (!events.isEmpty() || !fevents.isEmpty()) {
+                p.edit().remove("events").remove("flowevents").apply();
+                showResult("Last stop diagnostics:\n" + events
+                    + "\nFlows:\n" + fevents);
             }
         } catch (Exception ignored) {}
     }

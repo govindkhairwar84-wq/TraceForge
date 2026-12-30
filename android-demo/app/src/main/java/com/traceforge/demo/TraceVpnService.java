@@ -229,7 +229,10 @@ public class TraceVpnService extends VpnService {
             lastStopInfo = "pumpAliveAfterJoin=" + t.isAlive();
             dbg("join done alive=" + t.isAlive()
                 + " readLoopExited=" + PacketPump.readLoopExited
-                + " nonblocking=" + PacketPump.nonblockingOk);
+                + " nonblocking=" + PacketPump.nonblockingOk
+                + " flows=" + (pump != null ? pump.activeFlows() : -1)
+                + " fwd=" + (pump != null ? pump.forwardedBytes() : -1)
+                + " dropped=" + (pump != null ? pump.droppedPackets() : -1));
         } else {
             lastStopInfo = "noPumpThreadToJoin";
             dbg("no thread to join");
