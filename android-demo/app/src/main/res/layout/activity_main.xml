@@ -416,7 +416,7 @@
                     android:layout_margin="6dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="Copy output"
-                    android:src="@android:drawable/ic_menu_copy" />
+                    android:src="@drawable/ic_copy" />
 
             </FrameLayout>
 
