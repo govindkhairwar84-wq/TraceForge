@@ -505,15 +505,15 @@ public class PacketPump {
             // upstream stream. Only after SYN-ACK actually went out.
             {
                 int ackSeq;
-                int ackNum;
+                int ackForReply;
                 boolean sendAck;
                 synchronized (flow) {
                     ackSeq = flow.serverSeq;
-                    ackNum = flow.clientSeq;
+                    ackForReply = flow.clientSeq;
                     sendAck = flow.synAckSent;
                 }
                 if (sendAck) {
-                    byte[] ackPkt = buildTcpPacket(flow, ackSeq, ackNum,
+                    byte[] ackPkt = buildTcpPacket(flow, ackSeq, ackForReply,
                         new byte[0], 0, 0, ACK);
                     writeTunPacket(tunOut, ackPkt);
                 }
