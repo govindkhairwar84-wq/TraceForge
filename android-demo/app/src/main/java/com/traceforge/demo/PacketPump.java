@@ -204,19 +204,26 @@ public class PacketPump {
      */
     private void writeTunPacket(FileOutputStream out, byte[] packet)
             throws IOException {
-        synchronized (out) {
-            for (int attempt = 0; attempt < 600; attempt++) {
-                try {
+        // Sleep OUTSIDE the lock: holding it across EAGAIN retries
+        // convoys every other flow's SYN-ACK/data writes behind one
+        // stuck writer (seen live on device: google.com via VPN
+        // succeeded in 0.25s while parallel example.com flows
+        // stalled at connect/response). Each write() is one TUN
+        // packet syscall, so releasing between attempts cannot
+        // tear a packet.
+        for (int attempt = 0; attempt < 600; attempt++) {
+            try {
+                synchronized (out) {
                     out.write(packet);
                     out.flush();
-                    return;
-                } catch (IOException e) {
-                    if (stopped || !isEagain(e)) throw e;
-                    sleepQuietly(5);
                 }
+                return;
+            } catch (IOException e) {
+                if (stopped || !isEagain(e)) throw e;
+                sleepQuietly(5);
             }
-            throw new IOException("TUN write: EAGAIN after retries");
         }
+        throw new IOException("TUN write: EAGAIN after retries");
     }
 
     /**
