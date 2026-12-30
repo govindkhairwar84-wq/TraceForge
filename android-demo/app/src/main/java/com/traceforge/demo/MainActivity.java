@@ -45,6 +45,8 @@ public class MainActivity extends AppCompatActivity {
     private Button exportWalBtn;
     private Button vpnBtn;
     private boolean vpnOn = false;
+    /** Last diagnostics handed to the UI (survives consume-then-overwrite). */
+    private String lastDiag = "";
     private String currentPath;
     private String currentName;
     private String lastReportPath;
@@ -573,14 +575,12 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        // Coming back to the app: sync the button with whether the
-        // pump thread has actually exited since we last looked.
-        refreshVpnButton();
-        // Show stop diagnostics persisted by the service (survives
-        // the watchdog process kill), then clear them.
+    /**
+     * Read+clear persisted stop/flow diagnostics (survives the
+     * watchdog process kill via SharedPreferences) and cache them
+     * so a later watchdog message cannot overwrite them unseen.
+     */
+    private String consumeDiagnostics() {
         try {
             android.content.SharedPreferences p =
                 getSharedPreferences("tfdebug", MODE_PRIVATE);
@@ -588,10 +588,22 @@ public class MainActivity extends AppCompatActivity {
             String fevents = p.getString("flowevents", "");
             if (!events.isEmpty() || !fevents.isEmpty()) {
                 p.edit().remove("events").remove("flowevents").apply();
-                showResult("Last stop diagnostics:\n" + events
-                    + "\nFlows:\n" + fevents);
+                lastDiag = "Diagnostics:\n" + events + "\nFlows:\n" + fevents;
             }
         } catch (Exception ignored) {}
+        return lastDiag;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Coming back to the app: sync the button with whether the
+        // pump thread has actually exited since we last looked.
+        refreshVpnButton();
+        String d = consumeDiagnostics();
+        if (!d.isEmpty()) {
+            showResult("Last stop diagnostics:\n" + d);
+        }
     }
 
     private void stopVpnService() {
@@ -623,15 +635,19 @@ public class MainActivity extends AppCompatActivity {
                 refreshVpnButton();
                 if (vpnOn) return; // user already started again
                 if (!TraceVpnService.pumpRunning) {
-                    showResult("VPN stopped. Traffic is direct again.");
+                    String d = consumeDiagnostics();
+                    showResult("VPN stopped. Traffic is direct again."
+                        + (d.isEmpty() ? "" : "\n\n" + d));
                     return;
                 }
+                String d = consumeDiagnostics();
                 showResult("Pump still alive 5s after stop "
                     + "(nonblocking=" + PacketPump.nonblockingOk
                     + ", readLoopExited=" + PacketPump.readLoopExited
                     + ", " + TraceVpnService.lastStopInfo + "). Restarting "
                     + "the app process so the tunnel dies — reopen "
-                    + "the app afterwards.");
+                    + "the app afterwards."
+                    + (d.isEmpty() ? "" : "\n\n" + d));
                 new android.os.Handler(android.os.Looper.getMainLooper())
                     .postDelayed(
                         () -> android.os.Process.killProcess(
