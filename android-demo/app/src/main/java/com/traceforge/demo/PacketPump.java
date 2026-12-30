@@ -397,6 +397,7 @@ public class PacketPump {
                 + "->" + dstIp.getHostAddress() + ":" + dstPort;
 
             if (rst) {
+                dbgFlow("client RST port=" + dstPort);
                 Flow f = flows.remove(key);
                 if (f != null) {
                     synchronized (f) { f.closed = true; f.notifyAll(); }
@@ -407,6 +408,7 @@ public class PacketPump {
 
             Flow flow = flows.get(key);
             if (flow == null) {
+                if (syn) dbgFlow("SYN port=" + dstPort);
                 if (!syn && payloadLen == 0) { droppedPackets++; return; }
                 // Never block the TUN read thread on connect(): a slow or
                 // unreachable upstream would freeze DNS and every other

@@ -588,7 +588,14 @@ public class MainActivity extends AppCompatActivity {
             String fevents = p.getString("flowevents", "");
             if (!events.isEmpty() || !fevents.isEmpty()) {
                 p.edit().remove("events").remove("flowevents").apply();
-                lastDiag = "Diagnostics:\n" + events + "\nFlows:\n" + fevents;
+                String fresh = "Diagnostics:\n" + events + "\nFlows:\n" + fevents;
+                // Accumulate across consumes: an earlier onResume may
+                // have consumed mid-session flow lines; never lose them
+                // to a later overwrite (seen on device in v0.41 test).
+                lastDiag = lastDiag.isEmpty() ? fresh : fresh + "\n---\n" + lastDiag;
+                if (lastDiag.length() > 12000) {
+                    lastDiag = lastDiag.substring(0, 12000);
+                }
             }
         } catch (Exception ignored) {}
         return lastDiag;
