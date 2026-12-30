@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-- Android demo upgraded to Chaquopy 17.2.0 + Python 3.13 (app v0.5):
+- Android demo Phase-1 live capture (app v0.49, `android-demo/` only;
+  desktop core unchanged): VpnService TUN IPv4 forwarder with
+  SNI/Host peek routing to the embedded pyproxy recorder
+  (`live.wal`), bind-before-`protect()` socket fix (the root cause
+  of all TCP failure), reliable stop (direct in-process shutdown +
+  watchdog safety net), Copy output button and capped on-screen
+  output. Device-verified 2026-12-30: HTTPS pages load with the VPN
+  on, allowlisted flows reach the MITM proxy, stop tears the tunnel
+  down immediately.
+- Android demo upgraded to Chaquopy 17.2.0 + Python 3.13 (then app v0.5):
   Chaquopy 17 dropped 3.11 targets; CI passes the setup-python 3.13
   interpreter to Gradle. Dependabot enabled (Actions/Gradle/pip) with
   all pending bumps merged; `v*` tags now also build a release APK

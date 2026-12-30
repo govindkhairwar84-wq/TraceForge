@@ -326,13 +326,17 @@ hit = replayer.match("POST", "https://api.anthropic.com/v1/messages",
 
 ## Android app
 
-`android-demo/` contains a Chaquopy prototype APK (app v0.5, Python
-3.13): inspect/search/export/share `.wal` files on-device, with the
-same redaction guarantees as the CLI. GitHub Actions builds it on
-every push and attaches APKs to `v*` tag releases. See
+`android-demo/` contains a Chaquopy demo APK (app v0.49, Python
+3.13): inspect/search/export/share `.wal` files on-device with the
+same redaction guarantees as the CLI, plus **Phase-1 live capture**
+— an experimental `VpnService` TUN forwarder (IPv4 TCP, DNS
+forwarding, 80/443 SNI/Host peek) that routes allowlisted hosts
+through the embedded `cassetteagent.pyproxy` recorder into
+`live.wal` (device-verified: HTTPS pages load with the VPN on and
+allowlisted flows reach the MITM proxy). GitHub Actions builds it
+on every push and attaches APKs to `v*` tag releases. See
 [`android-demo/README.md`](android-demo/README.md) for features,
-build steps and limits (notably: no live mitmproxy recording in the
-prototype).
+build steps and limits.
 
 ## Contributing
 
@@ -350,7 +354,7 @@ WAL bodies).
 | Component | Version | Source |
 |---|---|---|
 | `cassetteagent` (PyPI) | 0.1.3 | `pyproject.toml` / [CHANGELOG.md](CHANGELOG.md) |
-| Android app | 0.5 | `android-demo/app/build.gradle` |
+| Android app | 0.49 | `android-demo/app/build.gradle` |
 | WAL schema | v1 | `docs/WAL.md` |
 
 ## License

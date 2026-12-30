@@ -1,6 +1,7 @@
 # Live recording on Android — design (VpnService + embedded recorder)
 
-Status: **design / research** (2026-12-19). Not yet implemented.
+Status: **Phase 1 implemented (2026-12-30, app v0.49)** — see the
+Phased plan below for what shipped and how it was verified on device.
 Goal: record HTTP(S) traffic from other apps on the phone into a
 `.wal` file, using the existing `cassetteagent` recorder, without
 root.
@@ -70,6 +71,20 @@ Do **not** write a TCP stack from scratch in this project. Prefer
 reusing a maintained forwarder component (or PCAPdroid's approach:
 capture at TUN, hand each TCP flow's byte stream to a local proxy).
 
+Status 2026-12-30: instead of embedding a third-party stack, the
+demo ships a deliberately minimal userspace forwarder
+(`PacketPump.java`): IPv4 TCP stream forwarding with sequence
+gating (duplicate/out-of-order suppression), standalone ACKs,
+client-window respect, a small retransmission cache, and
+SYN-ACK-after-upstream-ready (immediate + SNI/Host peek for
+80/443). It is not a full TCP stack — no IPv6, no QUIC/UDP
+forwarding beyond DNS, no IP fragmentation — and that boundary is
+documented under Hard limits. The key device-verified fix was
+binding sockets **before** `protect()` (a fresh `Socket` has no
+native fd, so `protect()` always returned false and every TCP
+flow died at creation; DNS worked all along because
+`DatagramSocket` allocates eagerly).
+
 ### 3. Embedded proxy + recorder (Python, Chaquopy) — DECIDED: pyproxy
 
 Verified 2026-12-19:
@@ -111,9 +126,9 @@ app-private storage (`filesDir`) first, with an explicit
 | Phase | Deliverable | Risk retired |
 |---|---|---|
 | 0 | Chaquopy spike: embedded proxy serves one decrypted HTTPS request from inside the APK | **DONE (2026-12-19)** via `cassetteagent.pyproxy` — mitmproxy unavailable in Chaquopy index, pure-Python MITM verified E2E in `tests/test_pyproxy.py`; APK v0.6 ships Start/Stop proxy on 127.0.0.1:18081 |
-| 1 | Java `VpnService` + TUN packet pump forwarding TCP streams to the local proxy (allowlist: one test app) | TUN/protect() loop correctness |
-| 2 | Wire recorder → `.wal`; inspect the result with the existing app UI | end-to-end recording |
-| 3 | Per-app allowlist (`addAllowedApplication`), start/stop UX, foreground notification | usability |
+| 1 | Java `VpnService` + TUN packet pump forwarding TCP streams to the local proxy (allowlist: one test app) | **DONE (2026-12-30, v0.38–v0.47)** — `TraceVpnService` + `PacketPump` forward IPv4 TCP (direct or via proxy after peek); bind-before-`protect()` fix was the root cause of all-TCP failure; device-verified: HTTPS pages load with VPN on, stop tears down in ~30ms |
+| 2 | Wire recorder → `.wal`; inspect the result with the existing app UI | **DONE (2026-12-30, v0.43)** — 80/443 peek (TLS SNI / HTTP Host) routes allowlisted hosts via CONNECT with the real hostname to the embedded pyproxy → `live.wal`; verified on device that allowlisted flows reach the MITM proxy (curl receives the MITM cert) |
+| 3 | Per-app allowlist (`addAllowedApplication`), start/stop UX, foreground notification | **DONE (foreground notification + start/stop UX)** — tunnel captures all apps except our own (`addDisallowedApplication`); host-level allowlist (`example.com` in the demo) instead of per-app routing for now |
 | 4 | Docs: CA install steps, limits (cert pinning, QUIC/HTTP3 bypass, rooted-device notes) | user expectations |
 
 ## Hard limits (state them in the UI/docs)
@@ -141,7 +156,9 @@ app-private storage (`filesDir`) first, with an explicit
 
 ## Decision
 
-Proceed with Phase 0 (Chaquopy/mitmproxy server spike) before any
-VPN code. If the embedded proxy cannot serve decrypted traffic
-reliably inside the APK, fall back to documenting the manual-proxy
-flow (desktop recorder + phone Wi-Fi proxy) and stop there.
+Phase 0 succeeded (see above), so VPN code proceeded: Phases 1–3
+shipped in `android-demo/` through app v0.49 (2026-12-30), with all
+functional changes kept Android-only — the desktop core
+library/CLI are unchanged. Remaining work is hardening within the
+documented limits (IPv6/QUIC forwarding, Private-DNS handling,
+per-app routing, CA-trust UX), not the basic capture path.

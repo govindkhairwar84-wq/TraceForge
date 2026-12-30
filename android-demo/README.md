@@ -4,8 +4,15 @@ A minimal Android app that embeds the `cassetteagent` Python library via
 [Chaquopy](https://chaquo.com/chaquopy/) and proves the library runs on
 Android — entirely offline, no network needed for the demo features.
 
-This is a **prototype**, not a product app. It does not do live mitmproxy
-recording on the phone (that needs a VPN service + native extensions).
+This is a **prototype**, not a product app. Since app v0.43 it also
+includes Phase-1 live capture: an experimental `VpnService` TUN
+forwarder (IPv4 TCP + DNS) that peeks the first flight of 80/443
+flows (TLS SNI / HTTP Host) and routes allowlisted hosts through
+the embedded `cassetteagent.pyproxy` recorder into app-private
+`live.wal`. Device-verified 2026-12-30: HTTPS pages load with the
+VPN on, allowlisted flows reach the MITM proxy, and Stop tears the
+tunnel down immediately. All functional changes are Android-only;
+the desktop core library/CLI are unchanged.
 
 ## Features
 
@@ -28,6 +35,18 @@ recording on the phone (that needs a VPN service + native extensions).
   no header values).
 - **Replay-check (offline)** — match a method+URL against recorded
   responses on-device; prints status/size/sha only, like the CLI.
+- **Copy output** — the icon at the top-right of the OUTPUT box
+  copies the full (untruncated) output text to the clipboard.
+  On-screen output is capped (20k chars) so large inspections
+  don't freeze the UI.
+- **Live proxy** — Start/Stop the embedded pyproxy on
+  127.0.0.1:18081; allowlisted hosts are recorded (decrypted
+  HTTP(S)) into `live.wal`, inspectable with the tools above.
+- **Live capture (experimental)** — Start VPN (with confirmation)
+  routes device traffic through `TraceVpnService`: TCP forwarded
+  direct or via the proxy after SNI/Host peek, DNS (UDP/53)
+  forwarded with spoofed replies. Stop is reliable (direct
+  in-process shutdown, with a watchdog safety net).
 
 ## Build
 
@@ -39,11 +58,11 @@ bash sync_python.sh          # copy ../cassetteagent into the app
 export ANDROID_HOME=$HOME/android-sdk
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64   # or your JDK 17 path
 $HOME/gradle-8.7/bin/gradle --no-daemon assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk  (~23 MB)
+# APK: app/build/outputs/apk/debug/app-debug.apk  (~28 MB)
 ```
 
-Verified 2026-12-17/18 on a GitHub Codespace (4 cores) and on GitHub
-Actions — BUILD SUCCESSFUL, APK ~23 MB (arm64-v8a only).
+Verified through v0.49 (2026-12-30) on GitHub Actions —
+BUILD SUCCESSFUL, APK ~28 MB (arm64-v8a only).
 
 ## CI / releases
 
@@ -82,5 +101,13 @@ secrets/bodies, URL search, and Download-folder listing.
 - `android.useAndroidX=true` is required in `gradle.properties`.
 - Kotlin stdlib versions are forced to 1.8.22 in `app/build.gradle` to avoid
   duplicate-class errors between appcompat's 1.6.21 and Chaquopy's 1.8.22.
-- Live proxy recording (`cassetteagent record` / mitmproxy) is **not**
-  included in this prototype.
+- Live capture is **experimental** (the UI warns it may break
+  connectivity): IPv4 TCP + DNS forwarding only — IPv6 is not
+  routed, non-DNS UDP (QUIC/HTTP3) is dropped, and system Private
+  DNS (DoT) is not handled specially (turn Private DNS **Off**
+  while testing).
+- HTTPS interception presents pyproxy MITM certificates: browsers
+  warn until the pyproxy CA is trusted (Advanced → Proceed);
+  cert-pinned apps fail through the proxy by design.
+- Only `example.com` is allowlisted in the demo build; all other
+  TCP goes direct (forwarded, not recorded).
