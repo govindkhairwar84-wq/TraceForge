@@ -47,6 +47,11 @@ public class MainActivity extends AppCompatActivity {
     private boolean vpnOn = false;
     /** Last diagnostics handed to the UI (survives consume-then-overwrite). */
     private String lastDiag = "";
+    /** Full untruncated output text (for Copy); screen shows a capped slice. */
+    private String lastOutputFull = "";
+    private static final Pattern ENTRY_HEADER =
+        Pattern.compile("(?m)^(>>|  )#(\\d+)\\s");
+    private static final int MAX_DISPLAY_CHARS = 20000;
     private String currentPath;
     private String currentName;
     private String lastReportPath;
@@ -76,6 +81,20 @@ public class MainActivity extends AppCompatActivity {
         recentName = findViewById(R.id.recentName);
         recentMeta = findViewById(R.id.recentMeta);
         output.setMovementMethod(LinkMovementMethod.getInstance());
+        Button copyBtn = findViewById(R.id.copyOutputBtn);
+        copyBtn.setOnClickListener(v -> {
+            android.content.ClipData clip = android.content.ClipData.newPlainText(
+                "TraceForge output", lastOutputFull);
+            android.content.ClipboardManager cm =
+                (android.content.ClipboardManager)
+                    getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(clip);
+                Toast.makeText(this,
+                    "Output copied (" + lastOutputFull.length() + " chars)",
+                    Toast.LENGTH_SHORT).show();
+            }
+        });
         Button demoBtn = findViewById(R.id.inspectBtn);
         demoBtn.setOnClickListener(v -> runPy(() ->
             Python.getInstance().getModule("cassetteagent")
@@ -680,9 +699,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showResult(String text) {
+        lastOutputFull = text;
+        // Cap what the TextView lays out: dumping a multi-MB inspect
+        // result into the view froze the screen on device. Full text
+        // stays available via Copy output.
+        String shown = text;
+        if (text.length() > MAX_DISPLAY_CHARS) {
+            shown = text.substring(0, MAX_DISPLAY_CHARS)
+                + "\n... (output truncated on screen — tap Copy output for full text)";
+        }
         // Make "#N" entry headers clickable to load details.
-        SpannableString sp = new SpannableString(text);
-        Matcher m = Pattern.compile("(?m)^(>>|  )#(\\d+)\\s").matcher(text);
+        SpannableString sp = new SpannableString(shown);
+        Matcher m = ENTRY_HEADER.matcher(shown);
         while (m.find()) {
             int start = m.start();
             int end = m.end();
