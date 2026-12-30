@@ -46,7 +46,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Inspect .wal files offline · v0.48"
+                android:text="Inspect .wal files offline · v0.49"
                 android:textColor="#C8E6C9"
                 android:textSize="13sp" />
 
@@ -388,28 +388,37 @@
                 android:layout_height="wrap_content"
                 android:text="OUTPUT" />
 
-            <Button
-                android:id="@+id/copyOutputBtn"
-                style="@style/Widget.TraceForge.Button.Secondary"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Copy output"
-                android:textSize="15sp" />
-
-            <com.google.android.material.card.MaterialCardView
-                style="@style/TFCard"
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">
 
-                <TextView
-                    android:id="@+id/output"
-                    style="@style/TFOutput"
+                <com.google.android.material.card.MaterialCardView
+                    style="@style/TFCard"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:minHeight="120dp"
-                    android:text="Pick a .wal file to inspect it. Entry numbers (#1, #2…) are tappable for details." />
+                    android:layout_height="wrap_content">
 
-            </com.google.android.material.card.MaterialCardView>
+                    <TextView
+                        android:id="@+id/output"
+                        style="@style/TFOutput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="120dp"
+                        android:paddingEnd="52dp"
+                        android:text="Pick a .wal file to inspect it. Entry numbers (#1, #2…) are tappable for details." />
+
+                </com.google.android.material.card.MaterialCardView>
+
+                <ImageButton
+                    android:id="@+id/copyOutputBtn"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:layout_gravity="top|end"
+                    android:layout_margin="6dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Copy output"
+                    android:src="@android:drawable/ic_menu_copy" />
+
+            </FrameLayout>
 
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"

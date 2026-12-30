@@ -81,7 +81,7 @@ public class MainActivity extends AppCompatActivity {
         recentName = findViewById(R.id.recentName);
         recentMeta = findViewById(R.id.recentMeta);
         output.setMovementMethod(LinkMovementMethod.getInstance());
-        Button copyBtn = findViewById(R.id.copyOutputBtn);
+        android.widget.ImageButton copyBtn = findViewById(R.id.copyOutputBtn);
         copyBtn.setOnClickListener(v -> {
             android.content.ClipData clip = android.content.ClipData.newPlainText(
                 "TraceForge output", lastOutputFull);
