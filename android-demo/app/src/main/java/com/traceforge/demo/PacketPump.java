@@ -256,7 +256,9 @@ public class PacketPump {
         final InetAddress serverIp;   // original packet destination
         final int serverPort;
         final Socket sock;
-        final OutputStream toNet;
+        // Assigned after connect (see connectDirect/connectProxied):
+        // getOutputStream() on an unconnected socket can throw.
+        OutputStream toNet;
         /** Next client byte we expect (unsigned via int overflow). */
         int clientSeq;
         /** Client's SYN sequence number; SYN-ACK goes out only after upstream is ready. */
@@ -289,7 +291,7 @@ public class PacketPump {
             this.serverIp = serverIp;
             this.serverPort = serverPort;
             this.sock = sock;
-            this.toNet = sock.getOutputStream();
+            this.toNet = null; // lazy, set after connect
         }
 
         void closeQuietly() {
@@ -622,6 +624,7 @@ public class PacketPump {
             sock.connect(new InetSocketAddress(dstIp, dstPort), 10000);
             sock.setTcpNoDelay(true);
             synchronized (flow) {
+                flow.toNet = sock.getOutputStream();
                 for (byte[] chunk : flow.pending) {
                     flow.toNet.write(chunk);
                     forwardedBytes += chunk.length;
@@ -645,8 +648,10 @@ public class PacketPump {
             flow.reader.start();
             return true;
         } catch (Exception e) {
+            String em = e.getMessage();
             dbgFlow("direct open exc port=" + dstPort + " "
-                + e.getClass().getSimpleName());
+                + e.getClass().getSimpleName()
+                + (em == null ? "" : " " + em.substring(0, Math.min(60, em.length()))));
             droppedPackets++;
             return false;
         }
@@ -679,6 +684,7 @@ public class PacketPump {
                 // discard remaining response headers
             }
             synchronized (flow) {
+                flow.toNet = sock.getOutputStream();
                 for (byte[] chunk : flow.pending) {
                     flow.toNet.write(chunk);
                     forwardedBytes += chunk.length;
@@ -839,8 +845,10 @@ public class PacketPump {
             }
             flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
         } catch (IOException e) {
+            String em = e.getMessage();
             dbgFlow("peek create exc port=" + dstPort + " "
-                + e.getClass().getSimpleName());
+                + e.getClass().getSimpleName()
+                + (em == null ? "" : " " + em.substring(0, Math.min(60, em.length()))));
             try { sock.close(); } catch (Exception ignored) {}
             return null;
         }
@@ -909,6 +917,10 @@ public class PacketPump {
             }
             flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
         } catch (IOException e) {
+            String em = e.getMessage();
+            dbgFlow("direct create exc port=" + dstPort + " "
+                + e.getClass().getSimpleName()
+                + (em == null ? "" : " " + em.substring(0, Math.min(60, em.length()))));
             try { sock.close(); } catch (Exception ignored) {}
             return null;
         }
