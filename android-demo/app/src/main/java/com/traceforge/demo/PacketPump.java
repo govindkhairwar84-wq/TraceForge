@@ -15,7 +15,9 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -235,6 +237,18 @@ public class PacketPump {
         } catch (Exception ignored) {}
     }
 
+    /** One sent segment kept for retransmission until acked. */
+    private static final class Seg {
+        final int seq;
+        final byte[] data;
+        long sentMs;
+        Seg(int seq, byte[] data) {
+            this.seq = seq;
+            this.data = data;
+            this.sentMs = System.currentTimeMillis();
+        }
+    }
+
     private static final class Flow {
         final String key;
         final InetAddress clientIp;   // original packet source (the app)
@@ -257,6 +271,9 @@ public class PacketPump {
         int clientAck = SERVER_ISN + 1;
         /** Set when the flow is dead; wakes a reader waiting on window. */
         boolean closed = false;
+        /** Sent segments not yet acked by the client (retransmit cache). */
+        final ArrayDeque<Seg> unacked = new ArrayDeque<>();
+        int dupAckCount = 0;
         boolean finSent = false;
         final List<byte[]> pending = new ArrayList<>(); // bytes held until upstream ready
         boolean ready = true; // false while connect/CONNECT is in flight
@@ -456,11 +473,31 @@ public class PacketPump {
             // our server bytes it has acked; wake the reader thread
             // if it is waiting on window (see readerLoop).
             flow.clientWindow = clientWindow;
+            boolean doResend = false;
             synchronized (flow) {
                 if (seqAfter(ackNum, flow.clientAck)) {
                     flow.clientAck = ackNum;
+                    flow.dupAckCount = 0;
+                    while (!flow.unacked.isEmpty()) {
+                        Seg head = flow.unacked.peekFirst();
+                        if (!seqAfter(head.seq + head.data.length,
+                                flow.clientAck)) {
+                            flow.unacked.pollFirst();
+                        } else {
+                            break;
+                        }
+                    }
+                } else if (ackNum == flow.clientAck && payloadLen == 0) {
+                    flow.dupAckCount++;
+                }
+                if (flow.dupAckCount >= 3) {
+                    flow.dupAckCount = 0;
+                    doResend = true;
                 }
                 flow.notifyAll();
+            }
+            if (doResend) {
+                resendOldestUnacked(flow, tunOut);
             }
             // Pure ACK from the client (handshake completion / window
             // update): nothing to forward upstream.
@@ -548,11 +585,305 @@ public class PacketPump {
         return (a - b) > 0;
     }
 
+    /** Resend the oldest unacked segment (fast-retransmit / timeout). */
+    private void resendOldestUnacked(Flow flow, FileOutputStream tunOut) {
+        Seg seg;
+        int ackSnap;
+        synchronized (flow) {
+            seg = flow.unacked.peekFirst();
+            if (seg == null) return;
+            seg.sentMs = System.currentTimeMillis();
+            ackSnap = flow.clientSeq;
+        }
+        try {
+            byte[] pkt = buildTcpPacket(flow, seg.seq, ackSnap,
+                seg.data, 0, seg.data.length);
+            writeTunPacket(tunOut, pkt);
+            dbgFlow("resend port=" + flow.serverPort + " seq=" + seg.seq
+                + " len=" + seg.data.length);
+        } catch (Exception ignored) {}
+    }
+
+    private void resendIfStale(Flow flow, FileOutputStream tunOut) {
+        Seg seg;
+        synchronized (flow) {
+            seg = flow.unacked.peekFirst();
+        }
+        if (seg != null && System.currentTimeMillis() - seg.sentMs > 300) {
+            resendOldestUnacked(flow, tunOut);
+        }
+    }
+
+    /** Connect upstream direct, flush buffered payload, start reader. */
+    private boolean connectDirect(Flow flow, InetAddress dstIp, int dstPort,
+                                  FileOutputStream tunOut) {
+        Socket sock = flow.sock;
+        try {
+            sock.connect(new InetSocketAddress(dstIp, dstPort), 10000);
+            sock.setTcpNoDelay(true);
+            synchronized (flow) {
+                for (byte[] chunk : flow.pending) {
+                    flow.toNet.write(chunk);
+                    forwardedBytes += chunk.length;
+                }
+                flow.pending.clear();
+                flow.toNet.flush();
+                flow.ready = true;
+                flow.connecting = false;
+                if (flow.finReceived) {
+                    try { sock.shutdownOutput(); } catch (Exception ignored) {}
+                }
+                if (!flow.synAckSent) {
+                    sendSynAck(flow, flow.clientSynSeq, tunOut);
+                    flow.synAckSent = true;
+                }
+            }
+            try { sock.setSoTimeout(200); } catch (Exception ignored) {}
+            dbgFlow("direct open ok port=" + dstPort);
+            flow.reader = new Thread(() -> readerLoop(flow, tunOut), "tf-reader");
+            flow.reader.setDaemon(true);
+            flow.reader.start();
+            return true;
+        } catch (Exception e) {
+            dbgFlow("direct open exc port=" + dstPort + " "
+                + e.getClass().getSimpleName());
+            droppedPackets++;
+            return false;
+        }
+    }
+
+    /**
+     * Connect through the embedded pyproxy with CONNECT to the given
+     * host (real hostname from SNI/Host peek, so TLS SNI and the
+     * MITM cert name match), flush buffered payload, start reader.
+     * Fails closed if the proxy is down or rejects CONNECT.
+     */
+    private boolean connectProxied(Flow flow, String host, int dstPort,
+                                   FileOutputStream tunOut) {
+        Socket sock = flow.sock;
+        try {
+            sock.connect(new InetSocketAddress(PROXY_HOST, PROXY_PORT), 5000);
+            sock.setTcpNoDelay(true);
+            String req = "CONNECT " + host + ":" + dstPort + " HTTP/1.1\r\n"
+                + "Host: " + host + ":" + dstPort + "\r\n\r\n";
+            OutputStream out = sock.getOutputStream();
+            out.write(req.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            InputStream in = new BufferedInputStream(sock.getInputStream());
+            String statusLine = readLine(in);
+            if (statusLine == null || !statusLine.contains(" 200")) {
+                throw new IOException("CONNECT rejected: " + statusLine);
+            }
+            String line;
+            while ((line = readLine(in)) != null && !line.isEmpty()) {
+                // discard remaining response headers
+            }
+            synchronized (flow) {
+                for (byte[] chunk : flow.pending) {
+                    flow.toNet.write(chunk);
+                    forwardedBytes += chunk.length;
+                }
+                flow.pending.clear();
+                flow.toNet.flush();
+                flow.ready = true;
+                flow.connecting = false;
+                if (flow.finReceived) {
+                    try { sock.shutdownOutput(); } catch (Exception ignored) {}
+                }
+                if (!flow.synAckSent) {
+                    sendSynAck(flow, flow.clientSynSeq, tunOut);
+                    flow.synAckSent = true;
+                }
+            }
+            try { sock.setSoTimeout(200); } catch (Exception ignored) {}
+            dbgFlow("proxy open ok host=" + host);
+            flow.reader = new Thread(() -> readerLoop(flow, tunOut, in), "tf-reader-proxy");
+            flow.reader.setDaemon(true);
+            flow.reader.start();
+            return true;
+        } catch (Exception e) {
+            dbgFlow("proxy open exc host=" + host + " "
+                + e.getClass().getSimpleName());
+            droppedPackets++;
+            return false;
+        }
+    }
+
+    /** Allowlist check against a real hostname (SNI/Host), not an IP. */
+    private boolean hostAllowedName(String hostname) {
+        if (hostname == null || allowedHosts.isEmpty()) return false;
+        String h = hostname.trim().toLowerCase(java.util.Locale.ROOT);
+        for (String pat : allowedHosts) {
+            String p = pat.trim().toLowerCase(java.util.Locale.ROOT);
+            if (p.equals("*")) return true;
+            if (h.equals(p)) return true;
+            if (p.startsWith(".")) {
+                if (h.endsWith(p)) return true;
+            }
+            if (p.startsWith("*.")) {
+                if (h.endsWith(p.substring(1))) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Peek the destination hostname from buffered first-flight bytes. */
+    private String peekHostname(Flow flow) {
+        byte[] data;
+        synchronized (flow) {
+            int total = 0;
+            for (byte[] c : flow.pending) total += c.length;
+            if (total == 0) return null;
+            data = new byte[Math.min(total, 16384)];
+            int off = 0;
+            for (byte[] c : flow.pending) {
+                if (off >= data.length) break;
+                int n = Math.min(c.length, data.length - off);
+                System.arraycopy(c, 0, data, off, n);
+                off += n;
+            }
+        }
+        return flow.serverPort == 443 ? parseSni(data) : parseHostHeader(data);
+    }
+
+    private static String parseSni(byte[] d) {
+        try {
+            if (d.length < 5 || d[0] != 22) return null; // TLS handshake record
+            int recLen = ((d[3] & 0xFF) << 8) | (d[4] & 0xFF);
+            int end = Math.min(d.length, 5 + recLen);
+            int p = 5;
+            if (end - p < 4 || d[p] != 1) return null; // ClientHello
+            p += 4 + 2 + 32; // len + version + random
+            if (p >= end) return null;
+            int sidLen = d[p++] & 0xFF;
+            p += sidLen;
+            if (p + 2 > end) return null;
+            int csLen = ((d[p] & 0xFF) << 8) | (d[p + 1] & 0xFF);
+            p += 2 + csLen;
+            if (p >= end) return null;
+            int compLen = d[p++] & 0xFF;
+            p += compLen;
+            if (p + 2 > end) return null;
+            int extTotal = ((d[p] & 0xFF) << 8) | (d[p + 1] & 0xFF);
+            p += 2;
+            int extEnd = Math.min(end, p + extTotal);
+            while (p + 4 <= extEnd) {
+                int type = ((d[p] & 0xFF) << 8) | (d[p + 1] & 0xFF);
+                int elen = ((d[p + 2] & 0xFF) << 8) | (d[p + 3] & 0xFF);
+                p += 4;
+                if (p + elen > extEnd) break;
+                if (type == 0) { // server_name
+                    int q = p;
+                    if (q + 2 > extEnd) return null;
+                    q += 2; // server_name list length
+                    if (q >= extEnd) return null;
+                    int nameType = d[q++] & 0xFF;
+                    if (q + 2 > extEnd) return null;
+                    int nameLen = ((d[q] & 0xFF) << 8) | (d[q + 1] & 0xFF);
+                    q += 2;
+                    if (nameType == 0 && q + nameLen <= extEnd) {
+                        return new String(d, q, nameLen, StandardCharsets.US_ASCII);
+                    }
+                    return null;
+                }
+                p += elen;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static String parseHostHeader(byte[] d) {
+        String s = new String(d, 0, Math.min(d.length, 8192),
+            StandardCharsets.US_ASCII);
+        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        int i = lower.indexOf("\nhost:");
+        if (i < 0) return null;
+        int start = i + 6;
+        while (start < s.length()
+                && (s.charAt(start) == ' ' || s.charAt(start) == '\t')) {
+            start++;
+        }
+        int end = start;
+        while (end < s.length() && s.charAt(end) != '\r' && s.charAt(end) != '\n') {
+            end++;
+        }
+        String host = s.substring(start, end).trim();
+        int colon = host.indexOf(':');
+        if (colon >= 0) host = host.substring(0, colon);
+        return host.isEmpty() ? null : host.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * 80/443 flows: SYN-ACK immediately so the client sends its first
+     * flight, peek the hostname (TLS SNI / HTTP Host) from the
+     * buffered bytes, then route via proxy (allowlisted hostname,
+     * CONNECT with the real hostname) or direct. Payload arriving
+     * meanwhile stays buffered on the Flow.
+     */
+    private Flow openPeekFlow(String key, InetAddress srcIp, int srcPort,
+                              InetAddress dstIp, int dstPort, int clientSynSeq,
+                              FileOutputStream tunOut) {
+        Socket sock = new Socket();
+        final Flow flow;
+        try {
+            if (!vpn.protect(sock)) {
+                sock.close();
+                return null;
+            }
+            flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
+        } catch (IOException e) {
+            try { sock.close(); } catch (Exception ignored) {}
+            return null;
+        }
+        synchronized (flow) {
+            flow.ready = false;
+            flow.connecting = true;
+            flow.clientSynSeq = clientSynSeq;
+            flow.clientSeq = clientSynSeq + 1;
+        }
+        flows.put(key, flow);
+        synchronized (flow) {
+            if (!flow.synAckSent) {
+                sendSynAck(flow, flow.clientSynSeq, tunOut);
+                flow.synAckSent = true;
+            }
+        }
+        pool.execute(() -> {
+            long deadline = System.currentTimeMillis() + 2000;
+            synchronized (flow) {
+                while (flow.pending.isEmpty() && !flow.closed && !stopped
+                        && System.currentTimeMillis() < deadline) {
+                    try { flow.wait(20); } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            String hostname = peekHostname(flow);
+            boolean proxied = hostAllowedName(hostname);
+            dbgFlow("peek port=" + dstPort + " host="
+                + (hostname == null ? "?" : hostname)
+                + " -> " + (proxied ? "proxy" : "direct"));
+            boolean ok = proxied
+                ? connectProxied(flow, hostname, dstPort, tunOut)
+                : connectDirect(flow, dstIp, dstPort, tunOut);
+            if (!ok) {
+                flows.remove(key, flow);
+                synchronized (flow) { flow.closed = true; flow.notifyAll(); }
+                flow.closeQuietly();
+                sendRstSeq(flow.clientIp, flow.clientPort,
+                    flow.serverIp, flow.serverPort,
+                    flow.serverSeq, flow.clientSeq, tunOut);
+            }
+        });
+        return flow;
+    }
+
     private Flow openFlow(String key, InetAddress srcIp, int srcPort,
                           InetAddress dstIp, int dstPort, int clientSynSeq,
                           FileOutputStream tunOut) {
-        if (shouldIntercept(dstIp, dstPort)) {
-            return openProxiedFlow(key, srcIp, srcPort, dstIp, dstPort, clientSynSeq, tunOut);
+        if (dstPort == 80 || dstPort == 443) {
+            return openPeekFlow(key, srcIp, srcPort, dstIp, dstPort, clientSynSeq, tunOut);
         }
         Socket sock = new Socket();
         final Flow flow;
@@ -574,144 +905,20 @@ public class PacketPump {
         }
         flows.put(key, flow);
         pool.execute(() -> {
-            boolean ok = false;
-            try {
-                sock.connect(new InetSocketAddress(dstIp, dstPort), 10000);
-                sock.setTcpNoDelay(true);
-                synchronized (flow) {
-                    for (byte[] chunk : flow.pending) {
-                        flow.toNet.write(chunk);
-                        forwardedBytes += chunk.length;
-                    }
-                    flow.pending.clear();
-                    flow.toNet.flush();
-                    flow.ready = true;
-                    flow.connecting = false;
-                    if (flow.finReceived) {
-                        try { sock.shutdownOutput(); } catch (Exception ignored) {}
-                    }
-                    // Upstream is live now — complete the client's
-                    // handshake (and only now).
-                    if (!flow.synAckSent) {
-                        sendSynAck(flow, flow.clientSynSeq, tunOut);
-                        flow.synAckSent = true;
-                    }
-                }
-                ok = true;
-                dbgFlow("direct open ok port=" + dstPort);
-                flow.reader = new Thread(() -> readerLoop(flow, tunOut), "tf-reader");
-                flow.reader.setDaemon(true);
-                flow.reader.start();
-            } catch (Exception e) {
-                dbgFlow("direct open exc port=" + dstPort + " "
-                    + e.getClass().getSimpleName());
-                droppedPackets++;
-            } finally {
-                if (!ok) {
-                    flows.remove(key, flow);
-                    flow.closeQuietly();
-                    // Fail fast: client never got a SYN-ACK, RST it.
-                    sendRst(flow.clientIp, flow.clientPort,
-                        flow.serverIp, flow.serverPort,
-                        flow.clientSynSeq, tunOut);
-                }
+            boolean ok = connectDirect(flow, dstIp, dstPort, tunOut);
+            if (!ok) {
+                flows.remove(key, flow);
+                synchronized (flow) { flow.closed = true; flow.notifyAll(); }
+                flow.closeQuietly();
+                // Fail fast: client never got a SYN-ACK, RST it.
+                sendRstSeq(flow.clientIp, flow.clientPort,
+                    flow.serverIp, flow.serverPort,
+                    0, flow.clientSynSeq + 1, tunOut);
             }
         });
         return flow;
     }
 
-    /**
-     * Route one flow through the embedded pyproxy: protected socket to
-     * 127.0.0.1:18081, send `CONNECT host:port`, await 200 BEFORE any
-     * payload byte is forwarded, then relay raw bytes (TLS for 443,
-     * plain HTTP for 80) both ways. The handshake runs on a worker
-     * thread so the TUN read loop never blocks; payload arriving
-     * meanwhile is buffered on the Flow and flushed once ready.
-     * The recorder therefore sees decrypted HTTP(S) exactly like the
-     * desktop mitmproxy path. Fails closed if the proxy is down.
-     */
-    private Flow openProxiedFlow(String key, InetAddress srcIp, int srcPort,
-                                 InetAddress dstIp, int dstPort, int clientSynSeq,
-                                 FileOutputStream tunOut) {
-        Socket sock = new Socket();
-        final Flow flow;
-        try {
-            if (!vpn.protect(sock)) {
-                sock.close();
-                return null;
-            }
-            flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
-        } catch (IOException e) {
-            try { sock.close(); } catch (Exception ignored) {}
-            droppedPackets++;
-            return null;
-        }
-        synchronized (flow) {
-            flow.ready = false;
-            flow.clientSynSeq = clientSynSeq;
-            flow.clientSeq = clientSynSeq + 1;
-        }
-        flows.put(key, flow);
-        pool.execute(() -> {
-            boolean ok = false;
-            try {
-                sock.connect(new InetSocketAddress(PROXY_HOST, PROXY_PORT), 5000);
-                sock.setTcpNoDelay(true);
-                String host = dstIp.getHostAddress();
-                String req = "CONNECT " + host + ":" + dstPort + " HTTP/1.1\r\n"
-                    + "Host: " + host + ":" + dstPort + "\r\n\r\n";
-                OutputStream out = sock.getOutputStream();
-                out.write(req.getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-                InputStream in = new BufferedInputStream(sock.getInputStream());
-                String statusLine = readLine(in);
-                if (statusLine == null || !statusLine.contains(" 200")) {
-                    throw new IOException("CONNECT rejected: " + statusLine);
-                }
-                String line;
-                while ((line = readLine(in)) != null && !line.isEmpty()) {
-                    // discard remaining response headers
-                }
-                synchronized (flow) {
-                    for (byte[] chunk : flow.pending) {
-                        flow.toNet.write(chunk);
-                        forwardedBytes += chunk.length;
-                    }
-                    flow.pending.clear();
-                    flow.toNet.flush();
-                    flow.ready = true;
-                    if (flow.finReceived) {
-                        try { sock.shutdownOutput(); } catch (Exception ignored) {}
-                    }
-                    // Proxy tunnel is live now — complete the
-                    // client's handshake (and only now).
-                    if (!flow.synAckSent) {
-                        sendSynAck(flow, flow.clientSynSeq, tunOut);
-                        flow.synAckSent = true;
-                    }
-                }
-                ok = true;
-                dbgFlow("proxy open ok port=" + dstPort);
-                flow.reader = new Thread(() -> readerLoop(flow, tunOut, in), "tf-reader-proxy");
-                flow.reader.setDaemon(true);
-                flow.reader.start();
-            } catch (Exception e) {
-                dbgFlow("proxy open exc port=" + dstPort + " "
-                    + e.getClass().getSimpleName());
-                droppedPackets++;
-            } finally {
-                if (!ok) {
-                    flows.remove(key, flow);
-                    flow.closeQuietly();
-                    // Fail fast: client never got a SYN-ACK, RST it.
-                    sendRst(flow.clientIp, flow.clientPort,
-                        flow.serverIp, flow.serverPort,
-                        flow.clientSynSeq, tunOut);
-                }
-            }
-        });
-        return flow;
-    }
 
     // -- UDP (DNS) direct forwarding ------------------------------------- #
 
@@ -864,8 +1071,17 @@ public class PacketPump {
     private void readerLoop(Flow flow, FileOutputStream tunOut, InputStream in) {
         byte[] buf = new byte[16384];
         try {
-            int n;
-            while ((n = in.read(buf)) > 0) {
+            while (true) {
+                int n;
+                try {
+                    n = in.read(buf);
+                } catch (SocketTimeoutException ste) {
+                    // Upstream socket has a 200ms timeout: use idle
+                    // polls to retransmit stale unacked segments.
+                    resendIfStale(flow, tunOut);
+                    continue;
+                }
+                if (n <= 0) break;
                 // Split into MSS-sized segments so IP total stays under
                 // the usual ~1500-byte TUN MTU (never one giant packet).
                 int offset = 0;
@@ -907,6 +1123,11 @@ public class PacketPump {
                     writeTunPacket(tunOut, packet);
                     synchronized (flow) {
                         flow.serverSeq += chunk;
+                        flow.unacked.addLast(new Seg(seqNow,
+                            java.util.Arrays.copyOfRange(buf, offset, offset + chunk)));
+                        if (flow.unacked.size() > 512) {
+                            flow.unacked.pollFirst();
+                        }
                     }
                     forwardedBytes += chunk;
                     offset += chunk;
@@ -954,6 +1175,17 @@ public class PacketPump {
             byte[] pkt = buildTcpPacket(flow, SERVER_ISN, clientSynSeq + 1, new byte[0], 0, 0, 0x12);
             writeTunPacket(tunOut, pkt);
         } catch (IOException ignored) {}
+    }
+
+    /** RST with explicit packet seq/ack numbers. */
+    private void sendRstSeq(InetAddress clientIp, int clientPort,
+                            InetAddress serverIp, int serverPort,
+                            int pktSeq, int ackNum, FileOutputStream tunOut) {
+        try {
+            Flow tmp = new Flow("rst", clientIp, clientPort, serverIp, serverPort, new Socket());
+            byte[] pkt = buildTcpPacket(tmp, pktSeq, ackNum, new byte[0], 0, 0, 0x14);
+            writeTunPacket(tunOut, pkt);
+        } catch (Exception ignored) {}
     }
 
     /** RST for a flow whose upstream could not be opened. */
