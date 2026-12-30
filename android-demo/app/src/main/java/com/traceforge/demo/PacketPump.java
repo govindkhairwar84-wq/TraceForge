@@ -827,11 +827,14 @@ public class PacketPump {
         final Flow flow;
         try {
             if (!vpn.protect(sock)) {
+                dbgFlow("peek protect fail port=" + dstPort);
                 sock.close();
                 return null;
             }
             flow = new Flow(key, srcIp, srcPort, dstIp, dstPort, sock);
         } catch (IOException e) {
+            dbgFlow("peek create exc port=" + dstPort + " "
+                + e.getClass().getSimpleName());
             try { sock.close(); } catch (Exception ignored) {}
             return null;
         }
@@ -842,13 +845,13 @@ public class PacketPump {
             flow.clientSeq = clientSynSeq + 1;
         }
         flows.put(key, flow);
+        dbgFlow("peekflow created port=" + dstPort);
+        sendSynAck(flow, flow.clientSynSeq, tunOut);
         synchronized (flow) {
-            if (!flow.synAckSent) {
-                sendSynAck(flow, flow.clientSynSeq, tunOut);
-                flow.synAckSent = true;
-            }
+            flow.synAckSent = true;
         }
         pool.execute(() -> {
+            dbgFlow("peek thread start port=" + dstPort);
             long deadline = System.currentTimeMillis() + 2000;
             synchronized (flow) {
                 while (flow.pending.isEmpty() && !flow.closed && !stopped
@@ -859,6 +862,11 @@ public class PacketPump {
                     }
                 }
             }
+            int pendBytes = 0;
+            synchronized (flow) {
+                for (byte[] c : flow.pending) pendBytes += c.length;
+            }
+            dbgFlow("peek woke port=" + dstPort + " pendingBytes=" + pendBytes);
             String hostname = peekHostname(flow);
             boolean proxied = hostAllowedName(hostname);
             dbgFlow("peek port=" + dstPort + " host="
@@ -904,6 +912,7 @@ public class PacketPump {
             flow.clientSeq = clientSynSeq + 1;
         }
         flows.put(key, flow);
+        dbgFlow("directflow created port=" + dstPort);
         pool.execute(() -> {
             boolean ok = connectDirect(flow, dstIp, dstPort, tunOut);
             if (!ok) {
