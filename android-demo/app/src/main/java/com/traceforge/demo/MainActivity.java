@@ -84,18 +84,10 @@ public class MainActivity extends AppCompatActivity {
         output.setMovementMethod(LinkMovementMethod.getInstance());
         hostInput = findViewById(R.id.hostInput);
         android.widget.ImageButton copyBtn = findViewById(R.id.copyOutputBtn);
-        copyBtn.setOnClickListener(v -> {
-            android.content.ClipData clip = android.content.ClipData.newPlainText(
-                "TraceForge output", lastOutputFull);
-            android.content.ClipboardManager cm =
-                (android.content.ClipboardManager)
-                    getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(clip);
-                Toast.makeText(this,
-                    "Output copied (" + lastOutputFull.length() + " chars)",
-                    Toast.LENGTH_SHORT).show();
-            }
+        copyBtn.setOnClickListener(v -> copyOutput());
+        output.setOnLongClickListener(v -> {
+            copyOutput();
+            return true;
         });
         Button demoBtn = findViewById(R.id.inspectBtn);
         demoBtn.setOnClickListener(v -> runPy(() ->
@@ -705,6 +697,20 @@ public class MainActivity extends AppCompatActivity {
         showResult("VPN started. HTTPS to " + allowedHostsCsv() + " is recorded via "
             + "127.0.0.1:18081; DNS and other traffic go direct. "
             + "Open a site in the browser, then inspect live.wal.");
+    }
+
+    private void copyOutput() {
+        android.content.ClipData clip = android.content.ClipData.newPlainText(
+            "TraceForge output", lastOutputFull);
+        android.content.ClipboardManager cm =
+            (android.content.ClipboardManager)
+                getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(clip);
+            Toast.makeText(this,
+                "Output copied (" + lastOutputFull.length() + " chars)",
+                Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showResult(String text) {

@@ -46,7 +46,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Inspect .wal files offline · v0.50"
+                android:text="Inspect .wal files offline · v0.51"
                 android:textColor="#C8E6C9"
                 android:textSize="13sp" />
 
@@ -421,11 +421,11 @@
 
                 <ImageButton
                     android:id="@+id/copyOutputBtn"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_gravity="top|end"
-                    android:layout_margin="6dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:layout_margin="8dp"
+                    android:background="@drawable/copy_btn_bg"
                     android:contentDescription="Copy output"
                     android:src="@drawable/ic_copy" />
 
