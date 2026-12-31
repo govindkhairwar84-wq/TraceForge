@@ -52,7 +52,7 @@ public class MainActivity extends AppCompatActivity {
     private String lastOutputFull = "";
     private static final Pattern ENTRY_HEADER =
         Pattern.compile("(?m)^(>>|  )#(\\d+)\\s");
-    private static final int MAX_DISPLAY_CHARS = 20000;
+    private static final int MAX_DISPLAY_CHARS = 8000;
     private String currentPath;
     private String currentName;
     private String lastReportPath;
@@ -487,6 +487,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void startLiveProxy() {
+        // Immediate feedback: the Python proxy start is async and
+        // its result used to be the first sign of life (seconds
+        // later, or only after leaving/re-entering the app).
+        showResult("Starting live proxy...");
         new Thread(() -> {
             String result;
             try {
@@ -627,9 +631,15 @@ public class MainActivity extends AppCompatActivity {
         // Coming back to the app: sync the button with whether the
         // pump thread has actually exited since we last looked.
         refreshVpnButton();
-        String d = consumeDiagnostics();
-        if (!d.isEmpty()) {
-            showResult("Last stop diagnostics:\n" + d);
+        // Only surface diagnostics after the pump has stopped:
+        // mid-session resumes used to clobber the live output with
+        // a huge text set (visible jank) — the watchdog appends
+        // them to the stop message instead.
+        if (!TraceVpnService.pumpRunning) {
+            String d = consumeDiagnostics();
+            if (!d.isEmpty()) {
+                showResult("Last stop diagnostics:\n" + d);
+            }
         }
     }
 

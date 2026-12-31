@@ -341,13 +341,13 @@ public class PacketPump {
                 } catch (IOException e) {
                     if (stopped) break;
                     if (isEagain(e)) {
-                        sleepQuietly(10);
+                        sleepQuietly(20);
                         continue;
                     }
                     break;
                 }
                 if (n < 0) break;
-                if (n == 0) { sleepQuietly(10); continue; }
+                if (n == 0) { sleepQuietly(20); continue; }
                 if (n < 20) { droppedPackets++; continue; }
                 handlePacket(buf, n, tunOut);
             }
@@ -434,7 +434,10 @@ public class PacketPump {
 
             Flow flow = flows.get(key);
             if (flow == null) {
-                if (syn) dbgFlow("SYN port=" + dstPort);
+                // (SYN breadcrumb removed in v0.53: it flooded the
+                // prefs-backed flow log at SYN-storm rates; the
+                // peekflow/directflow-created lines still mark the
+                // start of every flow.)
                 if (!syn && payloadLen == 0) { droppedPackets++; return; }
                 // Never block the TUN read thread on connect(): a slow or
                 // unreachable upstream would freeze DNS and every other
